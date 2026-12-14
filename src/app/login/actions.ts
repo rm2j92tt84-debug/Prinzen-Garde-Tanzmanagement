@@ -11,7 +11,7 @@ export async function login(formData: FormData) {
   // Gleiche Antwort für unbekannte E-Mail und falsches Passwort.
   if (!user?.passwordHash || !(await verifyPassword(password, user.passwordHash))) redirect("/login?fehler=1");
   await createSession(user.id);
-  redirect(user.role === "admin" ? "/admin" : "/start");
+  redirect("/einteilung");
 }
 
 export async function logout() {

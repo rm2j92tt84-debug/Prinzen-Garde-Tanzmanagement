@@ -4,6 +4,7 @@ import { db, schema } from "@/db";
 import { allocateDay, type AllocScopeEntry, type AllocShortage } from "@/lib/allocation/engine";
 import { getSettings } from "@/lib/settings";
 import { audit } from "@/lib/audit";
+import { sendPush } from "@/lib/push";
 
 export async function getDances() {
   return db.select().from(schema.dances).orderBy(asc(schema.dances.sortOrder));
@@ -258,7 +259,8 @@ export async function publishDay(dayId: string, userId: string, allowShortages: 
   const prevSnap = prev?.snapshot as Snapshot | undefined;
 
   // Betroffen: alle, deren persönliche Einteilung sich gegenüber der letzten Version geändert hat.
-  const involved = new Set<string>();
+  // Alle Anwesenden plus alle, die vorher eingeteilt waren.
+  const involved = new Set<string>(loaded.attendance);
   for (const s of [snapshot, prevSnap]) s?.parades.forEach((p) => p.assignments.forEach((a) => involved.add(a.dancerId)));
   const timesChanged =
     prevSnap &&
@@ -270,19 +272,23 @@ export async function publishDay(dayId: string, userId: string, allowShortages: 
   for (const id of involved) {
     const now = personalPlan(snapshot, id, danceNames);
     const before = prevSnap ? personalPlan(prevSnap, id, danceNames) : null;
-    const changed = !before || JSON.stringify(before) !== JSON.stringify(now) || (timesChanged && now.length > 0);
+    // Erste Veröffentlichung: alle Anwesenden. Danach: nur wessen Einteilung sich geändert hat.
+    const changed = !prevSnap || JSON.stringify(before) !== JSON.stringify(now) || (timesChanged && now.length > 0);
     if (!changed) continue;
-    const title = before ? "Geänderte Tanzeinteilung" : "Neue Tanzeinteilung!";
+    const title = prevSnap ? "Geänderte Tanzeinteilung" : "Neue Tanzeinteilung!";
     const lines = now.length
       ? `Du bist für folgende Tänze eingeteilt:\n${now.map((l) => `• ${l}`).join("\n")}`
-      : "Du bist an diesem Tag nicht mehr eingeteilt.";
+      : before?.length
+        ? "Du bist an diesem Tag nicht mehr eingeteilt."
+        : "Du bist an diesem Tag für keinen Tanz eingeteilt.";
     notes.push({
       dancerId: id,
       title,
-      body: `Für ${dateText} wurde ${before ? "die Einteilung geändert" : "eine neue Einteilung veröffentlicht"}.\n\n${lines}\n\nÖffne die App, um deine vollständige Einteilung zu sehen.`,
+      body: `Für ${dateText} wurde ${prevSnap ? "die Einteilung geändert" : "eine neue Einteilung veröffentlicht"}.\n\n${lines}\n\nÖffne die App, um deine vollständige Einteilung zu sehen.`,
     });
   }
 
+  let inserted: (typeof schema.notifications.$inferSelect)[] = [];
   await db.transaction(async (tx) => {
     await tx.insert(schema.publications).values({
       dayId,
@@ -294,9 +300,12 @@ export async function publishDay(dayId: string, userId: string, allowShortages: 
       .update(schema.paradeDays)
       .set({ status: "published", publishedAt: new Date() })
       .where(eq(schema.paradeDays.id, dayId));
-    if (notes.length) await tx.insert(schema.notifications).values(notes.map((n) => ({ ...n, dayId })));
+    if (notes.length)
+      inserted = await tx.insert(schema.notifications).values(notes.map((n) => ({ ...n, dayId }))).returning();
     await audit(userId, "veroeffentlicht", "parade_day", dayId, { version: (prev?.version ?? 0) + 1, benachrichtigt: notes.length }, tx);
   });
-  // TODO Phase 4: Web-Push + E-Mail für die neu angelegten Benachrichtigungen zustellen.
-  return { ok: true as const, notified: notes.length, version: (prev?.version ?? 0) + 1 };
+  const push = await sendPush(
+    inserted.map((n) => ({ notificationId: n.id, dancerId: n.dancerId, title: n.title, body: n.body, url: `/einteilung?tag=${dayId}` })),
+  );
+  return { ok: true as const, notified: notes.length, pushed: push.reached, version: (prev?.version ?? 0) + 1 };
 }

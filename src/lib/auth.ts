@@ -63,6 +63,6 @@ export async function requireUser() {
 /** Jede Admin-Seite und jede Admin-Aktion ruft dies auf – serverseitig erzwungen. */
 export async function requireAdmin() {
   const u = await requireUser();
-  if (u.role !== "admin") redirect("/start");
+  if (u.role !== "admin") redirect("/einteilung");
   return u;
 }

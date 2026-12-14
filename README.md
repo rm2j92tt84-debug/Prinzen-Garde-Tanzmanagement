@@ -2,24 +2,25 @@
 
 Web-App zur fairen, automatischen Einteilung der Tänzer für Aufzugstage und Aufzüge.
 
-## Stand (Phase 1–3)
+## Aufbau
 
-- Anmeldung mit Rollen (Admin / Tänzer), Einladungslinks, mehrere Admins
-- Tänzer-Datenbank mit Tanzberechtigungen, Funktion, Einschränkungen, Höchstzahl Tänze pro Aufzug
-- Aufzugstage → Aufzüge (zweistufig), Besetzungsgröße je Tanz und Aufzug
-- Anwesenheit je Tag (Liste einfügen + Namensabgleich mit Kontrollansicht) und Abmeldung je Aufzug
-- Automatische Einteilung für den ganzen Tag (`src/lib/allocation/engine.ts`), neu auslosen je Tag / Aufzug / Tanz
-- Manuell tauschen, hinzufügen, entfernen, sperren – gesperrte Einträge überlebt jede Auslosung
-- Veröffentlichung mit Versionen; Benachrichtigung nur der tatsächlich betroffenen Tänzer (in der App)
-- Tänzerbereich: Startseite, Meine Einteilungen, Kommende Tage, Historie, Profil, Tagesansicht
-- Statistiken je Session, Einsätze je Tag, Änderungsprotokoll
+Zwei Bereiche – für Admins und Tänzer gleich:
 
-**Noch offen:** Excel- und Foto-Import (OCR), Tabellen-Link, Web-Push/PWA + E-Mail-Fallback, Hosting.
+- **Einteilung:** Tag oben wechseln, darunter die 5 Tänze als Reiter. Pro Tanz alle Aufzüge des Tages mit Namen.
+  Admins können hier Namen tauschen, hinzufügen und entfernen – Änderungen werden sofort veröffentlicht,
+  betroffene Tänzer erhalten eine Push-Nachricht.
+- **Einstellungen:** Meine Daten (was ich tanze, Push, Passwort), Tanzstatistik; für Admins zusätzlich
+  Anwesenheit eintragen, Tänzer verwalten, Aufzugstage, Regeln & Admins.
+
+**Ablauf:** Anwesenheit eintragen → Bestätigen → Einteilung wird automatisch für alle Aufzüge des Tages
+erstellt, veröffentlicht und per Push an alle Anwesenden verschickt.
+
+**Noch offen:** Foto der Anwesenheitsliste (Bilderkennung), E-Mail-Fallback, Hosting.
 
 ## Lokal starten
 
 ```bash
-cp .env.example .env        # DATABASE_URL anpassen
+cp .env.example .env        # DATABASE_URL anpassen, VAPID-Schlüssel erzeugen: npx web-push generate-vapid-keys
 npm install
 npm run db:migrate
 npm run db:seed             # DEMODATEN – löscht alle vorhandenen Daten!

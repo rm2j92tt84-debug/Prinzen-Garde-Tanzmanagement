@@ -8,7 +8,7 @@ export type NavItem = { href: string; label: string; exact?: boolean };
 export function NavLinks({ items }: { items: NavItem[] }) {
   const path = usePathname();
   return (
-    <nav className="flex gap-1 overflow-x-auto px-3 sm:px-6 [scrollbar-width:none]">
+    <nav className="grid grid-cols-2 px-3 sm:flex sm:gap-2 sm:px-6">
       {items.map((i) => {
         const active = i.exact ? path === i.href : path === i.href || path.startsWith(i.href + "/");
         return (
@@ -16,7 +16,7 @@ export function NavLinks({ items }: { items: NavItem[] }) {
             key={i.href}
             href={i.href}
             className={cn(
-              "whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors",
+              "whitespace-nowrap border-b-[3px] px-4 py-3 text-center text-base font-semibold transition-colors",
               active ? "border-gold-500 text-white" : "border-transparent text-garde-100 hover:text-white",
             )}
           >
