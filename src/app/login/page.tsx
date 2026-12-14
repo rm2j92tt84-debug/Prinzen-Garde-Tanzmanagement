@@ -28,9 +28,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             <Button className="w-full" size="lg">Anmelden</Button>
           </form>
         </div>
-        <p className="mt-4 text-center text-xs text-beige-300">
-          Demo: admin@demo.local · max.becker@demo.local – Passwort demo1234
-        </p>
+        {process.env.SHOW_DEMO_HINT === "1" && (
+          <p className="mt-4 text-center text-xs text-beige-300">Demo: admin@demo.local · max.becker@demo.local – Passwort demo1234</p>
+        )}
       </div>
     </main>
   );

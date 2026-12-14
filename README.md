@@ -22,10 +22,12 @@ erstellt, veröffentlicht und per Push an alle Anwesenden verschickt.
 ```bash
 cp .env.example .env        # DATABASE_URL anpassen, VAPID-Schlüssel erzeugen: npx web-push generate-vapid-keys
 npm install
-npm run db:migrate
+npm run db:setup          # Tabellen + Grunddaten anlegen
 npm run db:seed             # DEMODATEN – löscht alle vorhandenen Daten!
 npm run dev
 ```
+
+Für den Livegang siehe ANLEITUNG-LIVEGANG.md.
 
 Demo-Logins (Passwort `demo1234`): `admin@demo.local`, `max.becker@demo.local`
 

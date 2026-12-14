@@ -8,15 +8,9 @@ import "dotenv/config";
 import { db, schema } from "../src/db";
 import { sql } from "drizzle-orm";
 import { hashPassword } from "../src/lib/password";
+import { DANCES } from "../src/db/base-data";
 import { ensureDayParade, runAllocation, publishDay } from "../src/lib/days";
 
-const DANCES = [
-  { key: "korps", name: "Korps-Tanz", sortOrder: 1, defaultSize: 3 },
-  { key: "garde", name: "Garde-Tanz", sortOrder: 2, defaultSize: 3 },
-  { key: "fusskorps", name: "Fußkorps-Tanz", sortOrder: 3, defaultSize: 3 },
-  { key: "exerzieren", name: "Exerzieren", sortOrder: 4, defaultSize: 3 },
-  { key: "regimentstochter", name: "Tanz der Regimentstochter", sortOrder: 5, defaultSize: 2 },
-];
 
 // Erfundene Namen. Kürzel: k=Korps, g=Garde, f=Fußkorps, e=Exerzieren, r=Regimentstochter
 const DANCERS: [string, string, string, string][] = [
