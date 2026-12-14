@@ -40,7 +40,7 @@ export function DancerForm({
             ))}
           </datalist>
         </Field>
-        <Field label="Max. Tänze pro Aufzug" hint="Leer = Standard aus den Einstellungen">
+        <Field label="Max. Tänze pro Aufzugstag" hint="Leer = Standard aus den Einstellungen">
           <input type="number" min={1} max={5} name="maxDancesPerParade" defaultValue={dancer?.maxDancesPerParade ?? ""} className={inputClass} />
         </Field>
       </div>

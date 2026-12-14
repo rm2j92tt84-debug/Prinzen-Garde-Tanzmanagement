@@ -11,9 +11,23 @@ export async function getDances() {
 }
 
 /** Lädt einen Aufzugstag mit allen Aufzügen, Besetzungsgrößen, Anwesenheit und Einteilungen. */
+/**
+ * In der App gibt es nur Aufzugstage. Intern hängt die Einteilung an genau einem
+ * (unsichtbaren) Aufzug je Tag – so bleibt das Datenmodell für später erweiterbar.
+ */
+export async function ensureDayParade(dayId: string) {
+  const [existing] = await db.select().from(schema.parades).where(eq(schema.parades.dayId, dayId)).limit(1);
+  if (existing) return existing;
+  const [p] = await db.insert(schema.parades).values({ dayId, startTime: "00:00", name: "Aufzugstag" }).returning();
+  const dances = await getDances();
+  await db.insert(schema.paradeSlots).values(dances.map((d) => ({ paradeId: p.id, danceId: d.id, size: d.defaultSize })));
+  return p;
+}
+
 export async function loadDay(dayId: string) {
   const [day] = await db.select().from(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
   if (!day) return null;
+  await ensureDayParade(dayId);
   const parades = await db
     .select()
     .from(schema.parades)
@@ -226,13 +240,12 @@ function buildSnapshot(loaded: LoadedDay): Snapshot {
 }
 
 /** Persönliche Einteilung eines Tänzers als vergleichbarer Text je Aufzug. */
+/** Persönliche Tänze eines Tänzers an diesem Aufzugstag (vergleichbare Liste). */
 function personalPlan(s: Snapshot, dancerId: string, danceNames: Map<number, string>) {
   return s.parades
-    .map((p) => {
-      const mine = p.assignments.filter((a) => a.dancerId === dancerId).map((a) => danceNames.get(a.danceId));
-      return mine.length ? `${p.name}, ${p.startTime} Uhr: ${mine.join(" und ")}` : null;
-    })
-    .filter(Boolean) as string[];
+    .flatMap((p) => p.assignments.filter((a) => a.dancerId === dancerId).map((a) => a.danceId))
+    .sort((a, b) => a - b)
+    .map((d) => danceNames.get(d)!) ;
 }
 
 export function formatDate(d: string, opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long", year: "numeric" }) {
@@ -262,10 +275,6 @@ export async function publishDay(dayId: string, userId: string, allowShortages: 
   // Alle Anwesenden plus alle, die vorher eingeteilt waren.
   const involved = new Set<string>(loaded.attendance);
   for (const s of [snapshot, prevSnap]) s?.parades.forEach((p) => p.assignments.forEach((a) => involved.add(a.dancerId)));
-  const timesChanged =
-    prevSnap &&
-    JSON.stringify(prevSnap.parades.map((p) => [p.id, p.startTime, p.name, p.location])) !==
-      JSON.stringify(snapshot.parades.map((p) => [p.id, p.startTime, p.name, p.location]));
 
   const dateText = formatDate(loaded.day.date, { weekday: "long", day: "numeric", month: "long" });
   const notes: { dancerId: string; title: string; body: string }[] = [];
@@ -273,7 +282,7 @@ export async function publishDay(dayId: string, userId: string, allowShortages: 
     const now = personalPlan(snapshot, id, danceNames);
     const before = prevSnap ? personalPlan(prevSnap, id, danceNames) : null;
     // Erste Veröffentlichung: alle Anwesenden. Danach: nur wessen Einteilung sich geändert hat.
-    const changed = !prevSnap || JSON.stringify(before) !== JSON.stringify(now) || (timesChanged && now.length > 0);
+    const changed = !prevSnap || JSON.stringify(before) !== JSON.stringify(now);
     if (!changed) continue;
     const title = prevSnap ? "Geänderte Tanzeinteilung" : "Neue Tanzeinteilung!";
     const lines = now.length

@@ -42,11 +42,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <Card>
           <CardHeader title="Regeln für die Auslosung" />
           <form action={saveSettings} className="space-y-5 p-5">
-            <Field label="Höchstzahl Tänze pro Person und Aufzug" hint="Kann pro Tänzer abweichend festgelegt werden.">
+            <Field label="Höchstzahl Tänze pro Person und Aufzugstag" hint="Kann pro Tänzer abweichend festgelegt werden.">
               <input type="number" min={1} max={5} name="maxDancesPerParade" defaultValue={settings.maxDancesPerParade} className={cn(inputClass, "w-24")} />
             </Field>
             <fieldset>
-              <legend className="mb-2 text-sm font-medium">Standard-Besetzungsgrößen für neue Aufzüge</legend>
+              <legend className="mb-2 text-sm font-medium">Standard-Besetzungsgrößen für neue Aufzugstage</legend>
               <div className="space-y-2">
                 {dances.map((d) => (
                   <label key={d.id} className="flex items-center justify-between text-sm">
@@ -57,7 +57,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               </div>
             </fieldset>
             <fieldset>
-              <legend className="mb-2 text-sm font-medium">Nicht kombinierbar im selben Aufzug</legend>
+              <legend className="mb-2 text-sm font-medium">Nicht kombinierbar am selben Aufzugstag</legend>
               <div className="grid gap-1 sm:grid-cols-2">
                 {pairs.map(([a, b]) => (
                   <label key={`${a.id}-${b.id}`} className="flex items-center gap-2 text-xs">

@@ -12,7 +12,7 @@ const ALL: Item[] = [
 const ADMIN: Item[] = [
   { href: "/einstellungen/anwesenheit", title: "Anwesenheit eintragen", text: "Liste einfügen → Einteilung wird erstellt und an alle verschickt", icon: "✅", primary: true },
   { href: "/einstellungen/taenzer", title: "Tänzer verwalten", text: "Tänzer anlegen und festlegen, was sie tanzen dürfen", icon: "💃" },
-  { href: "/einstellungen/tage", title: "Aufzugstage", text: "Tage und Aufzüge anlegen, Uhrzeiten, Besetzungsgrößen", icon: "📅" },
+  { href: "/einstellungen/tage", title: "Aufzugstage", text: "Tage anlegen und festlegen, wie viele pro Tanz tanzen", icon: "📅" },
   { href: "/einstellungen/regeln", title: "Regeln & Admins", text: "Auslosungsregeln, Admin-Konten, Änderungsprotokoll", icon: "⚙️" },
 ];
 

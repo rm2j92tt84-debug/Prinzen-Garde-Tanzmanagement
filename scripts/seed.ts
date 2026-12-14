@@ -8,7 +8,7 @@ import "dotenv/config";
 import { db, schema } from "../src/db";
 import { sql } from "drizzle-orm";
 import { hashPassword } from "../src/lib/password";
-import { runAllocation, publishDay } from "../src/lib/days";
+import { ensureDayParade, runAllocation, publishDay } from "../src/lib/days";
 
 const DANCES = [
   { key: "korps", name: "Korps-Tanz", sortOrder: 1, defaultSize: 3 },
@@ -89,56 +89,12 @@ async function main() {
     dancers.push(d);
   }
 
-  const days: { date: string; title: string; parades: [string, string, string][]; publish: boolean; absent: number[] }[] = [
-    {
-      date: "2026-11-21",
-      title: "Sessionseröffnung (Demo)",
-      parades: [
-        ["14:00", "Biwak Altstadt", "Heumarkt"],
-        ["19:30", "Sitzung Gürzenich", "Gürzenich"],
-      ],
-      publish: true,
-      absent: [3, 12],
-    },
-    {
-      date: "2026-12-05",
-      title: "Adventswochenende (Demo)",
-      parades: [
-        ["11:00", "Seniorensitzung", "Sartory-Säle"],
-        ["15:00", "Kindersitzung", "Theater am Tanzbrunnen"],
-        ["20:00", "Prunksitzung", "Maritim Hotel"],
-      ],
-      publish: true,
-      absent: [5, 7, 18],
-    },
-    {
-      date: "2027-01-09",
-      title: "Samstag – Sitzungen (Demo)",
-      parades: [
-        ["11:00", "Veranstaltung A – Frühschoppen", "Brauhaus Sion"],
-        ["14:30", "Veranstaltung B – Kostümsitzung", "Flora"],
-        ["18:00", "Veranstaltung C – Prunksitzung", "Gürzenich"],
-      ],
-      publish: false,
-      absent: [],
-    },
-    {
-      date: "2027-01-10",
-      title: "Sonntag (Demo)",
-      parades: [
-        ["13:00", "Familiensitzung", "Sartory-Säle"],
-        ["17:00", "Damensitzung", "Maritim Hotel"],
-      ],
-      publish: false,
-      absent: [],
-    },
-    {
-      date: "2027-02-08",
-      title: "Rosenmontag (Demo)",
-      parades: [["10:00", "Rosenmontagszug – Aufstellung", "Severinstorburg"]],
-      publish: false,
-      absent: [],
-    },
+  const days: { date: string; title: string; publish: boolean; absent: number[] }[] = [
+    { date: "2026-11-21", title: "Sessionseröffnung (Demo)", publish: true, absent: [3, 12] },
+    { date: "2026-12-05", title: "Adventssitzung (Demo)", publish: true, absent: [5, 7, 18] },
+    { date: "2027-01-09", title: "Kostümsitzung (Demo)", publish: false, absent: [] },
+    { date: "2027-01-10", title: "Familiensitzung (Demo)", publish: false, absent: [] },
+    { date: "2027-02-08", title: "Rosenmontag (Demo)", publish: false, absent: [] },
   ];
 
   for (const d of days) {
@@ -146,10 +102,7 @@ async function main() {
       .insert(schema.paradeDays)
       .values({ seasonId: season.id, date: d.date, title: d.title, isDemo: true })
       .returning();
-    for (const [startTime, name, location] of d.parades) {
-      const [p] = await db.insert(schema.parades).values({ dayId: day.id, startTime, name, location }).returning();
-      await db.insert(schema.paradeSlots).values(dances.map((x) => ({ paradeId: p.id, danceId: x.id, size: x.defaultSize })));
-    }
+    await ensureDayParade(day.id);
     if (d.publish) {
       const present = dancers.filter((_, i) => !d.absent.includes(i));
       await db.insert(schema.dayAttendance).values(present.map((x) => ({ dayId: day.id, dancerId: x.id })));

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { asc, countDistinct, eq } from "drizzle-orm";
+import { asc } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireAdmin } from "@/lib/auth";
 import { formatDate } from "@/lib/days";
@@ -18,15 +18,12 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
       title: schema.paradeDays.title,
       status: schema.paradeDays.status,
       isDemo: schema.paradeDays.isDemo,
-      parades: countDistinct(schema.parades.id),
     })
     .from(schema.paradeDays)
-    .leftJoin(schema.parades, eq(schema.parades.dayId, schema.paradeDays.id))
-    .groupBy(schema.paradeDays.id)
     .orderBy(asc(schema.paradeDays.date));
   return (
     <>
-      <PageHeader back={{ href: "/einstellungen", label: "Einstellungen" }} title="Aufzugstage" subtitle="Ein Aufzugstag enthält beliebig viele Aufzüge." />
+      <PageHeader back={{ href: "/einstellungen", label: "Einstellungen" }} title="Aufzugstage" subtitle="Pro Aufzugstag gibt es eine Einteilung für jeden der fünf Tänze." />
       <Flash sp={await searchParams} />
       <div className="grid gap-6 lg:grid-cols-5">
         <Card className="lg:col-span-3">
@@ -40,7 +37,7 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
                   <Link href={`/einstellungen/tage/${d.id}`} className={`flex flex-wrap items-center justify-between gap-2 px-5 py-3 hover:bg-beige-50 ${d.date < today ? "opacity-60" : ""}`}>
                     <div>
                       <div className="font-medium">{formatDate(d.date)}</div>
-                      <div className="text-sm text-muted">{d.title ?? "Aufzugstag"} · {d.parades} Aufzüge</div>
+                      <div className="text-sm text-muted">{d.title ?? "Aufzugstag"}</div>
                     </div>
                     <span className="flex gap-2">
                       {d.isDemo && <DemoBadge />}
@@ -59,10 +56,7 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
               <input type="date" name="date" required className={inputClass} />
             </Field>
             <Field label="Bezeichnung (optional)">
-              <input name="title" placeholder="z. B. Samstag – Sitzungen" className={inputClass} />
-            </Field>
-            <Field label="Aufzüge (eine Zeile pro Aufzug)" hint="Uhrzeit Name @ Ort – z. B. „11:00 Frühschoppen @ Brauhaus Sion“">
-              <textarea name="parades" rows={4} className={inputClass} placeholder={"11:00 Veranstaltung A @ Ort A\n14:30 Veranstaltung B @ Ort B"} />
+              <input name="title" placeholder="z. B. Rosenmontag" className={inputClass} />
             </Field>
             <ConfirmButton>Anlegen</ConfirmButton>
           </form>

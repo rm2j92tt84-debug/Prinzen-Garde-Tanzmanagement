@@ -115,7 +115,7 @@ export function AttendanceEditor({
       <Card className="lg:col-span-3">
         <CardHeader
           title={`Kontrollansicht: ${present.size} anwesend`}
-          sub="Bitte prüfen und bestätigen. Grundlage für die Einteilung aller Aufzüge des Tages."
+          sub="Bitte prüfen und bestätigen. Grundlage für die Einteilung dieses Aufzugstages."
           right={
             <div className="flex gap-2">
               <Button type="button" size="sm" variant="ghost" onClick={() => setPresent(new Set(dancers.map((d) => d.id)))}>Alle</Button>
@@ -154,7 +154,7 @@ export function AttendanceEditor({
               size="lg"
               disabled={present.size === 0}
               pendingLabel="Erstelle Einteilung …"
-              confirm={`${present.size} Tänzer anwesend. Jetzt die Einteilung für alle Aufzüge des Tages erstellen und an alle verschicken?${hasExisting ? " Die bisherige Einteilung wird neu ausgelost (manuelle Änderungen bleiben, sofern die Person anwesend ist)." : ""}`}
+              confirm={`${present.size} Tänzer anwesend. Jetzt die Einteilung für diesen Aufzugstag erstellen und an alle verschicken?${hasExisting ? " Die bisherige Einteilung wird neu ausgelost (manuelle Änderungen bleiben, sofern die Person anwesend ist)." : ""}`}
             >
               Bestätigen & Einteilung erstellen
             </ConfirmButton>

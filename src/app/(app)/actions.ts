@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, sha256 } from "@/lib/auth";
 import { audit } from "@/lib/audit";
-import { getDances, loadDay, markChanged, publishDay, runAllocation } from "@/lib/days";
+import { ensureDayParade, getDances, loadDay, markChanged, publishDay, runAllocation } from "@/lib/days";
 import { setSetting } from "@/lib/settings";
 import { matchNames, splitNames, type NameMatch } from "@/lib/names";
 
@@ -30,7 +30,7 @@ const safeReturn = (f: FormData, fallback: string) => {
 
 async function paradeById(paradeId: string) {
   const [p] = await db.select().from(schema.parades).where(eq(schema.parades.id, paradeId));
-  if (!p) throw new Error("Aufzug nicht gefunden");
+  if (!p) throw new Error("Eintrag nicht gefunden");
   return p;
 }
 
@@ -47,7 +47,7 @@ async function checkManual(paradeId: string, danceId: number, dancerId: string) 
     .from(schema.dancerDances)
     .where(and(eq(schema.dancerDances.dancerId, dancerId), eq(schema.dancerDances.danceId, danceId)));
   if (!elig) return { error: "Diese Person ist für diesen Tanz nicht berechtigt." } as const;
-  if (!parade.present.includes(dancerId)) return { error: "Diese Person ist bei diesem Aufzug nicht anwesend." } as const;
+  if (!parade.present.includes(dancerId)) return { error: "Diese Person ist an diesem Tag nicht anwesend." } as const;
   if (parade.assignments.some((a) => a.danceId === danceId && a.dancerId === dancerId))
     return { error: "Diese Person ist hier bereits eingeteilt." } as const;
   return { parade, dayId: p.dayId } as const;
@@ -117,7 +117,6 @@ export async function confirmAttendanceAndAssign(dayId: string, f: FormData) {
   const path = `/einstellungen/anwesenheit?tag=${dayId}`;
   const loaded = await loadDay(dayId);
   if (!loaded) back("/einstellungen/anwesenheit", "Aufzugstag nicht gefunden.", "error");
-  if (!loaded.parades.length) back(path, "Für diesen Tag sind noch keine Aufzüge angelegt (Einstellungen → Aufzugstage).", "error");
   if (!ids.length) back(path, "Bitte mindestens eine anwesende Person auswählen.", "error");
 
   await db.transaction(async (tx) => {
@@ -150,7 +149,7 @@ export async function confirmAttendanceAndAssign(dayId: string, f: FormData) {
 }
 
 /* ================================================================== */
-/* Aufzugstage & Aufzüge                                               */
+/* Aufzugstage                                                         */
 /* ================================================================== */
 
 async function seasonFor(date: string) {
@@ -169,33 +168,33 @@ async function seasonFor(date: string) {
   return created;
 }
 
-async function insertParade(dayId: string, startTime: string, name: string, location: string | null) {
-  const dances = await getDances();
-  const [p] = await db.insert(schema.parades).values({ dayId, startTime, name, location }).returning();
-  await db.insert(schema.paradeSlots).values(dances.map((d) => ({ paradeId: p.id, danceId: d.id, size: d.defaultSize })));
-  return p;
-}
-
 export async function createDay(f: FormData) {
   const user = await requireAdmin();
   const date = str(f, "date");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) back("/einstellungen/tage", "Bitte ein gültiges Datum wählen.", "error");
   const season = await seasonFor(date);
   const [day] = await db.insert(schema.paradeDays).values({ seasonId: season.id, date, title: str(f, "title") || null }).returning();
-  for (const line of str(f, "parades").split("\n").map((l) => l.trim()).filter(Boolean)) {
-    const m = line.match(/^(\d{1,2})[:.](\d{2})\s*(?:uhr)?\s*[-–]?\s*(.+?)(?:\s*@\s*(.+))?$/i);
-    if (m) await insertParade(day.id, `${m[1].padStart(2, "0")}:${m[2]}`, m[3], m[4] ?? null);
-  }
+  await ensureDayParade(day.id);
   await audit(user.id, "angelegt", "parade_day", day.id, { date });
-  back(`/einstellungen/tage/${day.id}`, "Aufzugstag angelegt.");
+  back("/einstellungen/tage", `Aufzugstag ${date.split("-").reverse().join(".")} angelegt.`);
 }
 
 export async function updateDay(dayId: string, f: FormData) {
   const user = await requireAdmin();
-  await db.update(schema.paradeDays).set({ date: str(f, "date"), title: str(f, "title") || null }).where(eq(schema.paradeDays.id, dayId));
+  const date = str(f, "date");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) back(`/einstellungen/tage/${dayId}`, "Bitte ein gültiges Datum wählen.", "error");
+  await db.update(schema.paradeDays).set({ date, title: str(f, "title") || null }).where(eq(schema.paradeDays.id, dayId));
+  const parade = await ensureDayParade(dayId);
+  for (const d of await getDances()) {
+    const size = Math.max(0, Math.min(50, Number(f.get(`size_${d.id}`)) || 0));
+    await db
+      .insert(schema.paradeSlots)
+      .values({ paradeId: parade.id, danceId: d.id, size })
+      .onConflictDoUpdate({ target: [schema.paradeSlots.paradeId, schema.paradeSlots.danceId], set: { size } });
+  }
   await markChanged(dayId);
-  await audit(user.id, "bearbeitet", "parade_day", dayId);
-  back(`/einstellungen/tage/${dayId}`, "Gespeichert.");
+  await audit(user.id, "bearbeitet", "parade_day", dayId, { date });
+  back(`/einstellungen/tage/${dayId}`, "Gespeichert. Geänderte Besetzungsgrößen gelten ab der nächsten Einteilung.");
 }
 
 export async function deleteDay(dayId: string) {
@@ -203,62 +202,6 @@ export async function deleteDay(dayId: string) {
   await db.delete(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
   await audit(user.id, "gelöscht", "parade_day", dayId);
   back("/einstellungen/tage", "Aufzugstag gelöscht.");
-}
-
-const paradeSchema = z.object({ startTime: z.string().regex(/^\d{2}:\d{2}$/), name: z.string().min(1), location: z.string() });
-
-export async function addParade(dayId: string, f: FormData) {
-  const user = await requireAdmin();
-  const p = paradeSchema.safeParse({ startTime: str(f, "startTime"), name: str(f, "name"), location: str(f, "location") });
-  if (!p.success) back(`/einstellungen/tage/${dayId}`, "Bitte Uhrzeit und Namen angeben.", "error");
-  const created = await insertParade(dayId, p.data.startTime, p.data.name, p.data.location || null);
-  await markChanged(dayId);
-  await audit(user.id, "angelegt", "parade", created.id, p.data);
-  back(`/einstellungen/tage/${dayId}`, `Aufzug „${created.name}“ hinzugefügt.`);
-}
-
-/** Speichert Uhrzeit, Name, Ort und Besetzungsgrößen eines Aufzugs. */
-export async function updateParade(paradeId: string, f: FormData) {
-  const user = await requireAdmin();
-  const old = await paradeById(paradeId);
-  const path = `/einstellungen/tage/${old.dayId}`;
-  const p = paradeSchema.safeParse({ startTime: str(f, "startTime"), name: str(f, "name"), location: str(f, "location") });
-  if (!p.success) back(path, "Bitte Uhrzeit und Namen angeben.", "error");
-  await db.update(schema.parades).set({ ...p.data, location: p.data.location || null }).where(eq(schema.parades.id, paradeId));
-  for (const d of await getDances()) {
-    const size = Math.max(0, Math.min(50, Number(f.get(`size_${d.id}`)) || 0));
-    await db
-      .insert(schema.paradeSlots)
-      .values({ paradeId, danceId: d.id, size })
-      .onConflictDoUpdate({ target: [schema.paradeSlots.paradeId, schema.paradeSlots.danceId], set: { size } });
-  }
-  await markChanged(old.dayId);
-  await audit(user.id, "bearbeitet", "parade", paradeId, p.data);
-  back(path, "Aufzug gespeichert. Neue Besetzungsgrößen gelten ab der nächsten Einteilung.");
-}
-
-export async function deleteParade(paradeId: string) {
-  const user = await requireAdmin();
-  const p = await paradeById(paradeId);
-  await db.delete(schema.parades).where(eq(schema.parades.id, paradeId));
-  await markChanged(p.dayId);
-  await audit(user.id, "gelöscht", "parade", paradeId, { name: p.name });
-  back(`/einstellungen/tage/${p.dayId}`, `Aufzug „${p.name}“ gelöscht.`);
-}
-
-/** Abmeldung für einen einzelnen Aufzug (Person ist am Tag da, aber nicht bei diesem Aufzug). */
-export async function toggleParadeAbsence(paradeId: string, dancerId: string, absent: boolean) {
-  const user = await requireAdmin();
-  const p = await paradeById(paradeId);
-  if (absent) {
-    await db.insert(schema.paradeAbsences).values({ paradeId, dancerId }).onConflictDoNothing();
-    await db.delete(schema.assignments).where(and(eq(schema.assignments.paradeId, paradeId), eq(schema.assignments.dancerId, dancerId)));
-  } else {
-    await db.delete(schema.paradeAbsences).where(and(eq(schema.paradeAbsences.paradeId, paradeId), eq(schema.paradeAbsences.dancerId, dancerId)));
-  }
-  await markChanged(p.dayId);
-  await audit(user.id, absent ? "abwesend_aufzug" : "anwesend_aufzug", "parade", paradeId, { dancerId });
-  back(`/einstellungen/tage/${p.dayId}#abmeldungen`);
 }
 
 /* ================================================================== */

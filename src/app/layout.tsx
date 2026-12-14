@@ -7,7 +7,7 @@ const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-playfa
 
 export const metadata: Metadata = {
   title: "Prinzengarde Köln – Tanzmanagement",
-  description: "Einteilung der Tänzer für Aufzüge und Auftritte",
+  description: "Tanzeinteilung für die Aufzugstage",
 };
 
 export const viewport: Viewport = { themeColor: "#96141a" };

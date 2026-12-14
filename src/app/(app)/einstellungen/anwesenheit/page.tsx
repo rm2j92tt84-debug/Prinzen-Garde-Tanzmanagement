@@ -4,7 +4,7 @@ import { requireAdmin } from "@/lib/auth";
 import { formatDate, loadDay } from "@/lib/days";
 import { Flash } from "@/components/flash";
 import { DaySwitcher } from "@/components/day-switcher";
-import { Card, EmptyState, LinkButton, Notice, PageHeader } from "@/components/ui";
+import { Card, EmptyState, LinkButton, PageHeader } from "@/components/ui";
 import { AttendanceEditor } from "./editor";
 import { confirmAttendanceAndAssign, matchAttendanceText } from "@/app/(app)/actions";
 
@@ -52,15 +52,6 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
           current={day.id}
         />
       </div>
-      {loaded.parades.length === 0 ? (
-        <Notice tone="warn">
-          Für diesen Tag sind noch keine Aufzüge angelegt. <a className="underline" href={`/einstellungen/tage/${day.id}`}>Jetzt anlegen</a>
-        </Notice>
-      ) : (
-        <p className="mb-4 text-sm text-muted">
-          {loaded.parades.length} Aufzüge: {loaded.parades.map((p) => `${p.startTime} ${p.name}`).join(" · ")}
-        </p>
-      )}
       <AttendanceEditor
         key={day.id}
         dancers={dancers}

@@ -90,7 +90,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
         </Card>
         <Card className="p-5">
           <div className="font-display text-3xl font-bold text-garde-700">{avg.toFixed(2)}</div>
-          <div className="text-sm text-muted">Ø Tänze pro anwesendem Aufzug</div>
+          <div className="text-sm text-muted">Ø Tänze pro anwesendem Aufzugstag</div>
         </Card>
         <Card className="p-5">
           <div className="font-display text-3xl font-bold text-garde-700">{avg ? `${Math.round((sd / avg) * 100)} %` : "–"}</div>
@@ -98,7 +98,7 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
         </Card>
       </div>
       <Card className="overflow-hidden">
-        <CardHeader title="Einsätze je Tänzer" sub="Quote = Tänze je Aufzug, bei dem die Person anwesend war. Sortiert von häufig nach selten." />
+        <CardHeader title="Einsätze je Tänzer" sub="Quote = Tänze je Aufzugstag, an dem die Person anwesend war. Sortiert von häufig nach selten." />
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-sm">
             <thead>
