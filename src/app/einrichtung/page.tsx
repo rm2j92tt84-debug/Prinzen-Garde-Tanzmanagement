@@ -6,6 +6,9 @@ import { createSession, hashPassword } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { Button, Crest, Field, inputClass, Notice } from "@/components/ui";
 
+// Muss bei jedem Aufruf frisch prüfen, ob es schon einen Admin gibt.
+export const dynamic = "force-dynamic";
+
 /** Gibt es schon ein aktives Admin-Konto? Dann ist die Einrichtung gesperrt. */
 async function hasAdmin() {
   const [a] = await db
