@@ -1,26 +1,39 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@theme {
+  --color-garde-50: #fdf3f3;
+  --color-garde-100: #f9dcdc;
+  --color-garde-600: #b3191e;
+  --color-garde-700: #96141a;
+  --color-garde-800: #7a1015;
+  --color-garde-900: #5c0c10;
+  --color-gold-300: #ead9a7;
+  --color-gold-400: #d9bd72;
+  --color-gold-500: #c5a24a;
+  --color-gold-600: #a8862f;
+  --color-beige-50: #fcf9f3;
+  --color-beige-100: #f6efe3;
+  --color-beige-200: #ece0cb;
+  --color-beige-300: #dccbad;
+  --color-ink: #2a1d16;
+  --color-muted: #7a6a5c;
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-playfair), ui-serif, Georgia, serif;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-beige-50);
+  color: var(--color-ink);
+}
+
+/* Feine Goldlinie als traditionsbewusstes Gestaltungselement */
+.gold-rule {
+  height: 3px;
+  background: linear-gradient(90deg, var(--color-gold-500), var(--color-gold-300) 50%, var(--color-gold-500));
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-gold-500);
+  outline-offset: 2px;
 }

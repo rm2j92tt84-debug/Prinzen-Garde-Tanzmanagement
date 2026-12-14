@@ -1,9 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Fast jede Seite hängt vom eingeloggten Nutzer ab – daher bewusst
+  // ohne Cache Components (alles wird pro Anfrage gerendert).
+  cacheComponents: false,
+  serverExternalPackages: ["pg"],
   turbopack: {
     rules: {
       "*.css": {
