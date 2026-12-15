@@ -10,8 +10,9 @@ export type MailSettings = {
 };
 
 export type Settings = {
-  /** Standard-Höchstzahl Tänze pro Person und Aufzugstag. */
-  maxDancesPerParade: number;
+  /** Höchstzahl Tänze pro Person und Aufzugstag; null = keine Begrenzung (Standard).
+   *  Neuer Schlüssel, damit der frühere Standardwert („maxDancesPerParade“ = 2) nicht mehr greift. */
+  maxDancesPerDay: number | null;
   /** Welche Tanzgruppen welche Positionen tanzen dürfen. */
   positionRules: PositionRules;
   mail: MailSettings;
@@ -23,7 +24,7 @@ export async function getSettings(): Promise<Settings> {
   const rows = await db.select().from(schema.appSettings);
   const s = Object.fromEntries(rows.map((r) => [r.key, r.value])) as Record<string, unknown>;
   return {
-    maxDancesPerParade: typeof s.maxDancesPerParade === "number" ? s.maxDancesPerParade : 2,
+    maxDancesPerDay: typeof s.maxDancesPerDay === "number" && s.maxDancesPerDay > 0 ? s.maxDancesPerDay : null,
     positionRules: mergeRules(s.positionRules),
     mail: (s.mail as MailSettings) ?? {},
     special: { ...DEFAULT_SPECIAL, ...((s.special as Partial<Special>) ?? {}) },

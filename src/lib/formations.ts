@@ -139,7 +139,7 @@ const fusskorps: Formation = {
 };
 
 /* ---------------- Gardetanz ---------------- */
-// Hinten quer bis zu 8 (Reiterkorps), an den Seiten zusammen genauso viele (Fußkorps).
+// Hinten quer 2, 4, 6 oder 8 (Reiterkorps), an den Seiten zusammen genauso viele (Fußkorps, je Seite die Hälfte).
 // Quer wird von der Mitte aus besetzt, die Seiten von hinten nach vorne.
 // Die Plätze ganz vorne und ganz hinten jeder Seite führen (Tanzerfahrene).
 const querXs = [85, 75, 65, 55, 45, 35, 25, 15];
@@ -148,7 +148,7 @@ const sideYs = [80, 62, 44, 26]; // von hinten nach vorne
 const ends = (keys: string[]) => (keys.length ? [...new Set([keys[0], keys[keys.length - 1]])] : []);
 const gardetanz: Formation = {
   danceKey: "garde",
-  description: "Nach vorne geöffnetes U: hinten quer (Reiterkorps), an den Seiten genauso viele (Fußkorps)",
+  description: "Nach vorne geöffnetes U: hinten quer Reiterkorps, an den Seiten genauso viele Fußkorps – nur 2+2, 4+4, 6+6 oder 8+8",
   boxWidth: 9.2,
   roles: [
     { key: "quer", label: "Hintere Querreihe (bis 8)", defaults: ["reiterkorps"] },
@@ -159,7 +159,7 @@ const gardetanz: Formation = {
     ...sideYs.map((y, r) => ({ key: `k${r + 1}`, label: `Seite ${r + 1}`, x: 94.5, y, role: "seite" })),
     ...sideYs.map((y, r) => ({ key: `s${r + 1}`, label: `Seite ${r + 5}`, x: 5.5, y, role: "seite" })),
   ],
-  variants: [8, 7, 6, 5, 4, 3, 2, 1].map((n) => {
+  variants: [8, 6, 4, 2].map((n) => {
     const right = Array.from({ length: Math.ceil(n / 2) }, (_, i) => `k${i + 1}`);
     const left = Array.from({ length: Math.floor(n / 2) }, (_, i) => `s${i + 1}`);
     return variant([...querCenterOut.slice(0, n), ...right, ...left], [...ends(right), ...ends(left)]);

@@ -147,8 +147,8 @@ describe("allocateDay mit Formationen", () => {
     expect(of(r2, "exerzieren")).toHaveLength(4);
   });
 
-  it("Gardetanz: FK = RK, Seitenenden nur Tanzerfahrene", () => {
-    for (const [rk, fk, expected] of [[6, 20, 6], [9, 5, 5], [3, 3, 3], [0, 8, 0]]) {
+  it("Gardetanz: nur 2+2, 4+4, 6+6, 8+8 – Seitenenden nur Tanzerfahrene", () => {
+    for (const [rk, fk, expected] of [[6, 20, 6], [9, 5, 4], [3, 3, 2], [7, 20, 6], [0, 8, 0]]) {
       const ds = [...people(rk, "reiterkorps"), ...people(fk, "fk_goldhelm", { erfahren: true })];
       const inp = input(ds, { dances: only("garde") });
       const res = allocateDay(inp);

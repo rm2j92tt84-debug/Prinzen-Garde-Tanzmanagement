@@ -1,5 +1,5 @@
+import { appOrigin } from "@/lib/origin";
 import { notFound } from "next/navigation";
-import { headers } from "next/headers";
 import { desc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireAdmin } from "@/lib/auth";
@@ -45,8 +45,7 @@ export default async function DancerPage({
       .orderBy(desc(schema.paradeDays.date), schema.dances.sortOrder),
     getSettings(),
   ]);
-  const h = await headers();
-  const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
+  const origin = await appOrigin();
 
   return (
     <>

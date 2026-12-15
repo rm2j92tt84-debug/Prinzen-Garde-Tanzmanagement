@@ -1,5 +1,5 @@
+import { appOrigin } from "@/lib/origin";
 import { desc, eq } from "drizzle-orm";
-import { headers } from "next/headers";
 import { db, schema } from "@/db";
 import { requireAdmin } from "@/lib/auth";
 import { getDances } from "@/lib/days";
@@ -29,8 +29,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     mailConfig(),
   ]);
   const pairs = dances.flatMap((a, i) => dances.slice(i + 1).map((b) => [a, b] as const));
-  const h = await headers();
-  const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
+  const origin = await appOrigin();
 
   return (
     <>
@@ -41,8 +40,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <Card>
           <CardHeader title="Regeln für die Auslosung" />
           <form action={saveSettings} className="space-y-5 p-5">
-            <Field label="Höchstzahl Tänze pro Person und Aufzugstag" hint="Kann pro Tänzer abweichend festgelegt werden.">
-              <input type="number" min={1} max={5} name="maxDancesPerParade" defaultValue={settings.maxDancesPerParade} className={cn(inputClass, "w-24")} />
+            <Field label="Höchstzahl Tänze pro Person und Aufzugstag (optional)" hint="Leer = keine Begrenzung (Standard).">
+              <input type="number" min={1} max={5} name="maxDancesPerParade" defaultValue={settings.maxDancesPerDay ?? ""} placeholder="keine" className={cn(inputClass, "w-24")} />
             </Field>
             <fieldset>
               <legend className="mb-1 text-sm font-medium">Wer darf welche Positionen tanzen?</legend>

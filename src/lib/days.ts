@@ -101,7 +101,8 @@ export type RunResult = { shortages: AllocShortage[]; warnings: string[]; seed: 
 
 /**
  * Führt die automatische Einteilung für den ganzen Tag aus und speichert sie.
- * Gesperrte (manuelle) Einträge bleiben erhalten.
+ * Es wird immer komplett neu eingeteilt: manuelle Änderungen gelten nur bis zur nächsten Auslosung
+ * und können dabei wieder ausgetauscht werden.
  */
 export async function runAllocation(dayId: string, userId: string): Promise<RunResult> {
   const loaded = await loadDay(dayId);
@@ -138,9 +139,9 @@ export async function runAllocation(dayId: string, userId: string): Promise<RunR
     special: settings.special,
     existing: parade.assignments
       .filter((a) => a.position)
-      .map((a) => ({ danceId: a.danceId, dancerId: a.dancerId, position: a.position!, locked: a.locked })),
+      .map((a) => ({ danceId: a.danceId, dancerId: a.dancerId, position: a.position!, locked: false })),
     conflicts: conflicts.map((c) => [c.danceA, c.danceB] as [number, number]),
-    defaultMaxPerDay: settings.maxDancesPerParade,
+    defaultMaxPerDay: settings.maxDancesPerDay,
   });
 
   await db.transaction(async (tx) => {

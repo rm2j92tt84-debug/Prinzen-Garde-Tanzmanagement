@@ -54,8 +54,7 @@ async function main() {
   const dancers = [];
   const rules = defaultRules();
   let n2 = 0;
-  await db.insert(schema.appSettings).values({ key: "maxDancesPerParade", value: 3 });
-  for (const [first, last, korps, tiefschritt, dancesAs] of DANCERS) {
+    for (const [first, last, korps, tiefschritt, dancesAs] of DANCERS) {
     const [d] = await db
       .insert(schema.dancers)
       .values({ firstName: first, lastName: last, korps, dancesAs, tiefschritt, erfahren: n2++ % 2 === 0, isDemo: true })

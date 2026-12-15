@@ -58,7 +58,8 @@ export interface AllocInput {
   /** Bestehende Einträge – nur gesperrte bleiben erhalten. */
   existing?: AllocAssignment[];
   conflicts?: [DanceId, DanceId][];
-  defaultMaxPerDay?: number;
+  /** Höchstzahl Tänze pro Person und Tag; leer = keine Begrenzung. */
+  defaultMaxPerDay?: number | null;
   seed?: number;
 }
 
@@ -157,7 +158,7 @@ function finish(
 
 function runOnce(input: AllocInput, seed: number, special: Special, level: Map<DanceId, number>) {
   const rand = rng(seed);
-  const defaultMax = input.defaultMaxPerDay ?? 2;
+  const defaultMax = input.defaultMaxPerDay ?? Infinity;
   const warnings: string[] = [];
   const dancers = new Map(input.dancers.map((d) => [d.id, d]));
   const eligible = new Map(input.dancers.map((d) => [d.id, new Set(d.eligible)]));
@@ -196,7 +197,7 @@ function runOnce(input: AllocInput, seed: number, special: Special, level: Map<D
     dancesOf.get(a.dancerId)?.delete(a.danceId);
   };
   const load = (id: DancerId) => dancesOf.get(id)?.size ?? 0;
-  const maxFor = (id: DancerId) => dancers.get(id)?.maxPerDay ?? defaultMax;
+  const maxFor = (id: DancerId) => dancers.get(id)?.maxPerDay ?? defaultMax ?? Infinity;
 
   /** Darf diese Person diese Position grundsätzlich tanzen? */
   const fits = (id: DancerId, s: Slot) => {

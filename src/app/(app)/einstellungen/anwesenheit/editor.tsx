@@ -154,7 +154,7 @@ export function AttendanceEditor({
               size="lg"
               disabled={present.size === 0}
               pendingLabel="Erstelle Einteilung …"
-              confirm={`${present.size} Tänzer anwesend. Jetzt die Einteilung für diesen Aufzugstag erstellen und an alle verschicken?${hasExisting ? " Die bisherige Einteilung wird neu ausgelost (manuelle Änderungen bleiben, sofern die Person anwesend ist)." : ""}`}
+              confirm={`${present.size} Tänzer anwesend. Jetzt die Einteilung für diesen Aufzugstag erstellen und an alle verschicken?${hasExisting ? " Die bisherige Einteilung wird komplett neu ausgelost – auch manuelle Änderungen können dabei ausgetauscht werden." : ""}`}
             >
               Bestätigen & Einteilung erstellen
             </ConfirmButton>

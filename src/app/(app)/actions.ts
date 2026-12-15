@@ -1,7 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
+import { appOrigin } from "@/lib/origin";
 import { and, eq, gte, inArray, lte, notInArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
@@ -280,8 +280,7 @@ export async function inviteUser(f: FormData) {
   } else {
     await db.insert(schema.users).values({ email, role, dancerId, ...values });
   }
-  const h = await headers();
-  const link = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}/einladung/${token}`;
+  const link = `${await appOrigin()}/einladung/${token}`;
   const { subject, text } = inviteText(link, existing?.role === "admin" ? "admin" : role);
   const mail = await sendMail(email, subject, text);
   await audit(admin.id, "eingeladen", "user", email, { role, mail: mail.ok });
@@ -300,8 +299,8 @@ export async function inviteUser(f: FormData) {
 
 export async function saveSettings(f: FormData) {
   const user = await requireAdmin();
-  const max = Math.max(1, Math.min(5, Number(f.get("maxDancesPerParade")) || 2));
-  await setSetting("maxDancesPerParade", max);
+  const max = Number(f.get("maxDancesPerParade")) || 0;
+  await setSetting("maxDancesPerDay", max > 0 ? Math.min(5, max) : null);
   const rules: PositionRules = {};
   for (const fm of Object.values(FORMATIONS)) {
     rules[fm.danceKey] = {};
@@ -411,7 +410,8 @@ export async function sendTestPush() {
   const webpush = await import("web-push");
   if (!process.env.VAPID_PRIVATE_KEY || !process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY)
     return { ok: false, message: "Push ist auf dem Server nicht eingerichtet." };
-  webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "mailto:admin@example.org", process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+  const { vapidSubject } = await import("@/lib/push");
+  webpush.setVapidDetails(vapidSubject(), process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
   const subs = await db.select().from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, u.id));
   if (!subs.length) return { ok: false, message: "Für dein Konto ist kein Gerät registriert. Bitte Benachrichtigungen deaktivieren und erneut aktivieren." };
   let sent = 0;
@@ -428,7 +428,7 @@ export async function sendTestPush() {
       const code = (e as { statusCode?: number }).statusCode;
       if (code === 404 || code === 410) await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, s.id));
       errors.push(code === 404 || code === 410 ? "abgelaufenes Gerät entfernt" : `Fehler ${code ?? "Netzwerk"}`);
-      console.error("Test-Push fehlgeschlagen", code, (e as Error).message);
+      console.error("Test-Push fehlgeschlagen", code, (e as { body?: string }).body ?? (e as Error).message);
     }
   }
   const tail = u.dancerId ? "" : " Hinweis: Dein Konto ist keinem Tänzer zugeordnet – Einteilungen bekommst du erst nach der Verknüpfung unter „Meine Daten“.";

@@ -126,7 +126,7 @@ export function DancerForm({
         <p className="mt-1 text-xs text-muted">Eingeteilt wird nur für angehakte Tänze – und nur auf Positionen, die laut Regeln zum Korps passen.</p>
       </fieldset>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Max. Tänze pro Aufzugstag" hint="Leer = Standard aus den Regeln">
+        <Field label="Max. Tänze pro Aufzugstag" hint="Optional. Leer = keine Begrenzung">
           <input type="number" min={1} max={5} name="maxDancesPerParade" defaultValue={dancer?.maxDancesPerParade ?? ""} className={inputClass} />
         </Field>
         <Field label="Besondere Einschränkungen">

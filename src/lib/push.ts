@@ -3,13 +3,21 @@ import * as webpush from "web-push";
 import { eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 
+/** Apple (iPhone) lehnt Push mit ungültigem VAPID-Absender ab (403 BadJwtToken). Daher prüfen und notfalls die App-Adresse nehmen. */
+export function vapidSubject() {
+  const s = process.env.VAPID_SUBJECT?.trim() ?? "";
+  if (/^mailto:[^@\s<>]+@[^@\s<>]+\.[a-z]{2,}$/i.test(s) || /^https:\/\/[^\s]+\.[a-z]{2,}/i.test(s)) return s;
+  const url = process.env.APP_URL || process.env.RENDER_EXTERNAL_URL;
+  return url?.startsWith("https://") ? url.replace(/\/+$/, "") : "https://prinzen-garde-koeln.de";
+}
+
 let configured = false;
 function configure() {
   if (configured) return true;
   const pub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
   const priv = process.env.VAPID_PRIVATE_KEY;
   if (!pub || !priv) return false;
-  webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "mailto:admin@example.org", pub, priv);
+  webpush.setVapidDetails(vapidSubject(), pub, priv);
   configured = true;
   return true;
 }
@@ -48,7 +56,7 @@ export async function sendPush(messages: PushMessage[]) {
         } catch (e) {
           const code = (e as { statusCode?: number }).statusCode;
           if (code === 404 || code === 410) await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, s.id));
-          else console.error("Push fehlgeschlagen", code, (e as Error).message);
+          else console.error("Push fehlgeschlagen", code, (e as { body?: string }).body ?? (e as Error).message);
         }
       }
       if (ok) {
