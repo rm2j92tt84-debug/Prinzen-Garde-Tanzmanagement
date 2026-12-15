@@ -1,6 +1,5 @@
 import Link from "next/link";
-import { asc } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db, byName } from "@/db";
 import { requireStaff } from "@/lib/auth";
 import { getDances } from "@/lib/days";
 import { Flash } from "@/components/flash";
@@ -13,11 +12,11 @@ export default async function DancersPage({ searchParams }: { searchParams: Prom
   const me = await requireStaff();
   const isAdmin = me.role === "admin";
   const [dancers, elig, users, dances, subs] = await Promise.all([
-    db.select().from(schema.dancers).orderBy(asc(schema.dancers.lastName), asc(schema.dancers.firstName)),
-    db.select().from(schema.dancerDances),
-    db.select({ id: schema.users.id, dancerId: schema.users.dancerId, phone: schema.users.phone, active: schema.users.passwordHash }).from(schema.users),
+    db.find("dancers", {}).then((r) => r.sort(byName)),
+    db.find("dancerDances", {}),
+    db.find("users", {}).then((r) => r.map((u) => ({ id: u.id, dancerId: u.dancerId, phone: u.phone, active: !!u.passwordHash }))),
     getDances(),
-    db.select({ userId: schema.pushSubscriptions.userId }).from(schema.pushSubscriptions),
+    db.find("pushSubscriptions", {}).then((r) => r.map((s) => ({ userId: s.userId }))),
   ]);
   return (
     <>

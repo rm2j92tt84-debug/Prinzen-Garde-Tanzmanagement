@@ -1,7 +1,6 @@
 import "server-only";
 import * as webpush from "web-push";
-import { eq, inArray } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db } from "@/db";
 
 /** Apple (iPhone) lehnt Push mit ungültigem VAPID-Absender ab (403 BadJwtToken). Daher prüfen und notfalls die App-Adresse nehmen. */
 export function vapidSubject() {
@@ -11,14 +10,34 @@ export function vapidSubject() {
   return url?.startsWith("https://") ? url.replace(/\/+$/, "") : "https://prinzen-garde-koeln.de";
 }
 
-let configured = false;
-function configure() {
-  if (configured) return true;
+type Vapid = { publicKey: string; privateKey: string };
+let cached: Vapid | null = null;
+
+/**
+ * Push-Schlüsselpaar (VAPID). Reihenfolge: Umgebungsvariablen (z. B. Render) → geschützt in der Datenbank
+ * (Firebase; nur der Server liest sie) → beim allerersten Start neu erzeugen und speichern.
+ * Bei der Datenübernahme wird das bisherige Paar übernommen, damit alle Geräte-Anmeldungen gültig bleiben.
+ */
+export async function getVapid(): Promise<Vapid> {
+  if (cached) return cached;
   const pub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
   const priv = process.env.VAPID_PRIVATE_KEY;
-  if (!pub || !priv) return false;
-  webpush.setVapidDetails(vapidSubject(), pub, priv);
-  configured = true;
+  if (pub && priv) return (cached = { publicKey: pub, privateKey: priv });
+  const stored = (await db.get("appSettings", "vapid"))?.value as Vapid | undefined;
+  if (stored?.publicKey && stored.privateKey) return (cached = stored);
+  const fresh = webpush.generateVAPIDKeys();
+  await db.set("appSettings", { id: "vapid", value: fresh });
+  return (cached = fresh);
+}
+
+/** Nach der Datenübernahme: zwischengespeicherte Schlüssel verwerfen. */
+export function resetVapidCache() {
+  cached = null;
+}
+
+async function configure() {
+  const v = await getVapid();
+  webpush.setVapidDetails(vapidSubject(), v.publicKey, v.privateKey);
   return true;
 }
 
@@ -29,14 +48,9 @@ export type PushMessage = { notificationId: string; dancerId: string; title: str
  * Abgelaufene Abos (404/410) werden entfernt. Liefert die Zahl der erreichten Tänzer.
  */
 export async function sendPush(messages: PushMessage[]) {
-  if (!messages.length || !configure()) return { reached: 0, failed: 0 };
-  const users = await db
-    .select({ userId: schema.users.id, dancerId: schema.users.dancerId })
-    .from(schema.users)
-    .where(inArray(schema.users.dancerId, [...new Set(messages.map((m) => m.dancerId))]));
-  const subs = users.length
-    ? await db.select().from(schema.pushSubscriptions).where(inArray(schema.pushSubscriptions.userId, users.map((u) => u.userId)))
-    : [];
+  if (!messages.length || !(await configure())) return { reached: 0, failed: 0 };
+  const users = (await db.find("users", { dancerId: { in: messages.map((m) => m.dancerId) } })).map((u) => ({ userId: u.id, dancerId: u.dancerId }));
+  const subs = await db.find("pushSubscriptions", { userId: { in: users.map((u) => u.userId) } });
 
   let reached = 0;
   let failed = 0;
@@ -55,13 +69,13 @@ export async function sendPush(messages: PushMessage[]) {
           ok = true;
         } catch (e) {
           const code = (e as { statusCode?: number }).statusCode;
-          if (code === 404 || code === 410) await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, s.id));
+          if (code === 404 || code === 410) await db.delete("pushSubscriptions", s.id);
           else console.error("Push fehlgeschlagen", code, (e as { body?: string }).body ?? (e as Error).message);
         }
       }
       if (ok) {
         reached++;
-        await db.update(schema.notifications).set({ pushedAt: new Date() }).where(eq(schema.notifications.id, m.notificationId));
+        await db.update("notifications", m.notificationId, { pushedAt: new Date() });
       } else failed++;
     }),
   );
@@ -70,8 +84,8 @@ export async function sendPush(messages: PushMessage[]) {
 
 /** Push an bestimmte Konten (z. B. Admins bei neuer Abmeldung) – ohne Eintrag in den Tänzer-Benachrichtigungen. */
 export async function sendPushToUsers(userIds: string[], msg: { title: string; body: string; url: string }) {
-  if (!userIds.length || !configure()) return 0;
-  const subs = await db.select().from(schema.pushSubscriptions).where(inArray(schema.pushSubscriptions.userId, userIds));
+  if (!userIds.length || !(await configure())) return 0;
+  const subs = await db.find("pushSubscriptions", { userId: { in: userIds } });
   let ok = 0;
   await Promise.all(
     subs.map(async (s) => {
@@ -80,9 +94,10 @@ export async function sendPushToUsers(userIds: string[], msg: { title: string; b
         ok++;
       } catch (e) {
         const code = (e as { statusCode?: number }).statusCode;
-        if (code === 404 || code === 410) await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, s.id));
+        if (code === 404 || code === 410) await db.delete("pushSubscriptions", s.id);
       }
     }),
   );
   return ok;
 }
+

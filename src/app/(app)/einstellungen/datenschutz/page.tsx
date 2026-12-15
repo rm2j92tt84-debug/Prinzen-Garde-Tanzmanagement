@@ -5,13 +5,13 @@ import { ConfirmButton } from "@/components/confirm-button";
 import { PrivacyText } from "@/components/privacy-text";
 import { Card, CardHeader, Field, LinkButton, PageHeader, inputClass } from "@/components/ui";
 import { deleteMyAccount, withdrawConsent } from "@/app/(app)/actions";
-import { db, schema } from "@/db";
-import { eq } from "drizzle-orm";
+import { db } from "@/db";
 
 export default async function PrivacySettings({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string }> }) {
   const u = await requireUser();
   const { legal } = await getSettings();
-  const [row] = await db.select({ at: schema.users.privacyAcceptedAt }).from(schema.users).where(eq(schema.users.id, u.id));
+  const acc = await db.get("users", u.id);
+  const row = { at: acc?.privacyAcceptedAt ?? null };
   return (
     <>
       <PageHeader back={{ href: "/einstellungen", label: "Einstellungen" }} title="Datenschutz" />

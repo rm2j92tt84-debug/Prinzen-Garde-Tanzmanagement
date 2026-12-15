@@ -1,49 +1,36 @@
-import { eq, inArray } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db } from "@/db";
 import { getCurrentUser } from "@/lib/auth";
 
 /** Datenauskunft: alle Daten zum eigenen Konto als JSON-Datei. */
 export async function GET() {
   const u = await getCurrentUser();
   if (!u) return new Response("Nicht angemeldet", { status: 401 });
-  const [account] = await db
-    .select({
-      telefon: schema.users.phone,
-      email: schema.users.email,
-      rolle: schema.users.role,
-      angelegt: schema.users.createdAt,
-      datenschutzZugestimmt: schema.users.privacyAcceptedAt,
-    })
-    .from(schema.users)
-    .where(eq(schema.users.id, u.id));
-  const pushGeraete = (await db.select().from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, u.id))).map((s) => ({
+  const acc = (await db.get("users", u.id))!;
+  const account = { telefon: acc.phone, email: acc.email, rolle: acc.role, angelegt: acc.createdAt, datenschutzZugestimmt: acc.privacyAcceptedAt };
+  const pushGeraete = (await db.find("pushSubscriptions", { userId: u.id })).map((s) => ({
     dienst: new URL(s.endpoint).host,
     eingerichtet: s.createdAt,
   }));
   let taenzer = null;
   if (u.dancerId) {
     const id = u.dancerId;
-    const [d] = await db.select().from(schema.dancers).where(eq(schema.dancers.id, id));
-    const dances = await db.select().from(schema.dances);
+    const d = await db.get("dancers", id);
+    const dances = await db.find("dances", {});
     const name = (danceId: number) => dances.find((x) => x.id === danceId)?.name;
-    const elig = await db.select().from(schema.dancerDances).where(eq(schema.dancerDances.dancerId, id));
-    const att = await db
-      .select({ datum: schema.paradeDays.date, titel: schema.paradeDays.title })
-      .from(schema.dayAttendance)
-      .innerJoin(schema.paradeDays, eq(schema.paradeDays.id, schema.dayAttendance.dayId))
-      .where(eq(schema.dayAttendance.dancerId, id));
-    const ass = await db
-      .select({ datum: schema.paradeDays.date, danceId: schema.assignments.danceId, position: schema.assignments.position })
-      .from(schema.assignments)
-      .innerJoin(schema.parades, eq(schema.parades.id, schema.assignments.paradeId))
-      .innerJoin(schema.paradeDays, eq(schema.paradeDays.id, schema.parades.dayId))
-      .where(eq(schema.assignments.dancerId, id));
-    const notes = await db.select({ am: schema.notifications.createdAt, titel: schema.notifications.title, text: schema.notifications.body }).from(schema.notifications).where(eq(schema.notifications.dancerId, id));
-    const abm = await db
-      .select({ datum: schema.paradeDays.date, notiz: schema.absenceReports.note, gemeldet: schema.absenceReports.createdAt })
-      .from(schema.absenceReports)
-      .innerJoin(schema.paradeDays, eq(schema.paradeDays.id, schema.absenceReports.dayId))
-      .where(eq(schema.absenceReports.dancerId, id));
+    const elig = await db.find("dancerDances", { dancerId: id });
+    const [attRows, assRows, noteRows, absRows] = await Promise.all([
+      db.find("dayAttendance", { dancerId: id }),
+      db.find("assignments", { dancerId: id }),
+      db.find("notifications", { dancerId: id }),
+      db.find("absenceReports", { dancerId: id }),
+    ]);
+    const days = new Map(
+      (await db.getMany("paradeDays", [...attRows.map((a) => a.dayId), ...assRows.map((a) => a.paradeId), ...absRows.map((a) => a.dayId)])).map((x) => [x.id, x]),
+    );
+    const att = attRows.filter((a) => days.has(a.dayId)).map((a) => ({ datum: days.get(a.dayId)!.date, titel: days.get(a.dayId)!.title }));
+    const ass = assRows.filter((a) => days.has(a.paradeId)).map((a) => ({ datum: days.get(a.paradeId)!.date, danceId: a.danceId, position: a.position }));
+    const notes = noteRows.map((n) => ({ am: n.createdAt, titel: n.title, text: n.body }));
+    const abm = absRows.filter((a) => days.has(a.dayId)).map((a) => ({ datum: days.get(a.dayId)!.date, notiz: a.note, gemeldet: a.createdAt }));
     taenzer = {
       vorname: d?.firstName,
       nachname: d?.lastName,
@@ -60,10 +47,7 @@ export async function GET() {
       benachrichtigungen: notes,
     };
   }
-  const protokoll = await db
-    .select({ am: schema.auditLog.at, aktion: schema.auditLog.action })
-    .from(schema.auditLog)
-    .where(inArray(schema.auditLog.userId, [u.id]));
+  const protokoll = (await db.find("auditLog", { userId: u.id })).map((l) => ({ am: l.at, aktion: l.action }));
   const body = JSON.stringify({ erstellt: new Date(), konto: account, pushGeraete, taenzer, eigeneAktionenImProtokoll: protokoll }, null, 2);
   return new Response(body, {
     headers: {

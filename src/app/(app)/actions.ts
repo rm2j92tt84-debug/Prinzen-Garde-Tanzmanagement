@@ -1,15 +1,15 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { and, desc, eq, gte, inArray, isNull, lte, notInArray, or } from "drizzle-orm";
 import type { Snapshot } from "@/lib/published";
 import { z } from "zod";
-import { db, schema } from "@/db";
-import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, resetAccount, destroySession, ROLE_LABEL } from "@/lib/auth";
+import { db, key } from "@/db";
+import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, resetAccount, destroySession, sha256, ROLE_LABEL } from "@/lib/auth";
+import { deleteUserCascade, newUser } from "@/lib/users";
 import { LEGAL_FIELDS, type Legal } from "@/lib/legal";
 import { audit } from "@/lib/audit";
 import { sendPushToUsers } from "@/lib/push";
-import { ensureDayParade, formatDate, getDances, loadDay, markChanged, notifyDancers, publishDay, publishedDancerIds, runAllocation } from "@/lib/days";
+import { deleteDancerCascade, deleteDayCascade, ensureDayParade, formatDate, getDances, latestPublication, loadDay, markChanged, notifyDancers, publishDay, publishedDancerIds, runAllocation } from "@/lib/days";
 import { getSettings, setSetting } from "@/lib/settings";
 import { GROUPS, GROUP_KEYS, KORPS, FORMATIONS, activeVariant, effectiveGroup, positionOf, type Group, type PositionRules } from "@/lib/formations";
 import { needsErfahren } from "@/lib/allocation/engine";
@@ -47,12 +47,9 @@ async function checkPosition(dayId: string, danceId: number, positionKey: string
   const dance = (await getDances()).find((d) => d.id === danceId);
   const pos = dance && positionOf(dance.key, positionKey);
   if (!dance || !pos) return { error: "Position nicht gefunden." } as const;
-  const [d] = await db.select().from(schema.dancers).where(eq(schema.dancers.id, dancerId));
+  const d = await db.get("dancers", dancerId);
   if (!d) return { error: "Person nicht gefunden." } as const;
-  const [elig] = await db
-    .select()
-    .from(schema.dancerDances)
-    .where(and(eq(schema.dancerDances.dancerId, dancerId), eq(schema.dancerDances.danceId, danceId)));
+  const elig = await db.get("dancerDances", key(dancerId, danceId));
   if (!elig) return { error: "Diese Person ist für diesen Tanz nicht berechtigt." } as const;
   if (!parade.present.includes(dancerId)) return { error: "Diese Person ist an diesem Tag nicht anwesend." } as const;
   const group = effectiveGroup(d.korps, d.dancesAs);
@@ -67,7 +64,7 @@ async function checkPosition(dayId: string, danceId: number, positionKey: string
   const v = activeVariant(FORMATIONS[dance.key], filled);
   if (needsErfahren(dance.key, v, positionKey, special) && !d.erfahren)
     return { error: `${pos.label} ist eine Führungsposition – nur für Tanzerfahrene.` } as const;
-  return { parade, pos } as const;
+  return { parade, pos, day: loaded.day } as const;
 }
 
 /** Ohne den Bearbeiten-Parameter zurück zur Einteilung. */
@@ -92,18 +89,18 @@ export async function discardEdits(dayId: string, f: FormData) {
   const path = viewPath(safeReturn(f, "/einteilung"));
   const loaded = await loadDay(dayId);
   if (!loaded) back(path, "Aufzugstag nicht gefunden.", "error");
-  const [pub] = await db.select().from(schema.publications).where(eq(schema.publications.dayId, dayId)).orderBy(desc(schema.publications.version)).limit(1);
+  const pub = await latestPublication(dayId);
   const snap = pub?.snapshot as Snapshot | undefined;
   if (!snap) back(path, "Es gibt noch keine veröffentlichte Einteilung, auf die zurückgesetzt werden kann.", "warn");
-  const paradeIds = loaded.parades.map((p) => p.id);
-  const rows = snap.parades
-    .filter((p) => paradeIds.includes(p.id))
-    .flatMap((p) => p.assignments.filter((a) => a.position).map((a) => ({ paradeId: p.id, danceId: a.danceId, dancerId: a.dancerId, position: a.position!, locked: false, source: "auto" as const })));
-  await db.transaction(async (tx) => {
-    await tx.delete(schema.assignments).where(inArray(schema.assignments.paradeId, paradeIds));
-    if (rows.length) await tx.insert(schema.assignments).values(rows);
-    await tx.update(schema.paradeDays).set({ status: "published" }).where(eq(schema.paradeDays.id, dayId));
-  });
+  const parade = loaded.parades[0];
+  const b = db.batch();
+  parade.assignments.forEach((a) => b.delete("assignments", a.id));
+  snap.parades
+    .flatMap((p) => p.assignments)
+    .filter((a) => a.position)
+    .forEach((a) => b.insert("assignments", { paradeId: parade.id, danceId: a.danceId, dancerId: a.dancerId, position: a.position!, locked: false, source: "auto" }));
+  b.update("paradeDays", dayId, { status: "published" });
+  await b.commit();
   await audit(user.id, "aenderungen_verworfen", "parade_day", dayId);
   back(path, "Änderungen verworfen – es gilt wieder die veröffentlichte Einteilung.");
 }
@@ -116,21 +113,14 @@ export async function setPosition(dayId: string, danceId: number, positionKey: s
   if (!dancerId) back(path, "Bitte eine Person auswählen.", "error");
   const c = await checkPosition(dayId, danceId, positionKey, dancerId);
   if ("error" in c) back(path, c.error, "error");
-  await db.transaction(async (tx) => {
-    // Position freimachen und die Person aus einer anderen Position dieses Tanzes nehmen.
-    await tx
-      .delete(schema.assignments)
-      .where(
-        and(
-          eq(schema.assignments.paradeId, c.parade.id),
-          eq(schema.assignments.danceId, danceId),
-          or(eq(schema.assignments.position, positionKey), eq(schema.assignments.dancerId, dancerId)),
-        ),
-      );
-    // Manuelle Einträge sind gesperrt: eine erneute Einteilung überschreibt sie nicht.
-    await tx.insert(schema.assignments).values({ paradeId: c.parade.id, danceId, dancerId, position: positionKey, locked: true, source: "manual" });
-    await markChanged(dayId, tx);
-  });
+  const b = db.batch();
+  // Position freimachen und die Person aus einer anderen Position dieses Tanzes nehmen.
+  c.parade.assignments
+    .filter((a) => a.danceId === danceId && (a.position === positionKey || a.dancerId === dancerId))
+    .forEach((a) => b.delete("assignments", a.id));
+  b.insert("assignments", { paradeId: c.parade.id, danceId, dancerId, position: positionKey, locked: true, source: "manual" });
+  markChanged(c.day, b);
+  await b.commit();
   await audit(user.id, "position_gesetzt", "assignment", c.parade.id, { danceId, position: positionKey, dancerId });
   back(path, `${c.pos.label} besetzt – noch nicht gespeichert.`);
 }
@@ -141,10 +131,10 @@ export async function clearPosition(dayId: string, danceId: number, positionKey:
   const loaded = await loadDay(dayId);
   if (!loaded) back(path, "Aufzugstag nicht gefunden.", "error");
   const parade = loaded.parades[0];
-  await db
-    .delete(schema.assignments)
-    .where(and(eq(schema.assignments.paradeId, parade.id), eq(schema.assignments.danceId, danceId), eq(schema.assignments.position, positionKey)));
-  await markChanged(dayId);
+  const b = db.batch();
+  parade.assignments.filter((a) => a.danceId === danceId && a.position === positionKey).forEach((a) => b.delete("assignments", a.id));
+  markChanged(loaded.day, b);
+  await b.commit();
   await audit(user.id, "position_geleert", "assignment", parade.id, { danceId, position: positionKey });
   back(path, "Position geleert – noch nicht gespeichert.");
 }
@@ -155,10 +145,7 @@ export async function clearPosition(dayId: string, danceId: number, positionKey:
 
 export async function matchAttendanceText(text: string): Promise<NameMatch[]> {
   await requireAdmin();
-  const dancers = await db
-    .select({ id: schema.dancers.id, firstName: schema.dancers.firstName, lastName: schema.dancers.lastName })
-    .from(schema.dancers)
-    .where(eq(schema.dancers.active, true));
+  const dancers = (await db.find("dancers", { active: true })).map((d) => ({ id: d.id, firstName: d.firstName, lastName: d.lastName }));
   return matchNames(splitNames(text), dancers);
 }
 
@@ -170,21 +157,26 @@ export async function confirmAttendanceAndAssign(dayId: string, f: FormData) {
   if (!loaded) back("/einstellungen/anwesenheit", "Aufzugstag nicht gefunden.", "error");
   if (!ids.length) back(path, "Bitte mindestens eine anwesende Person auswählen.", "error");
 
-  await db.transaction(async (tx) => {
-    await tx.delete(schema.dayAttendance).where(eq(schema.dayAttendance.dayId, dayId));
-    await tx.insert(schema.dayAttendance).values(ids.map((dancerId) => ({ dayId, dancerId })));
-    await tx.update(schema.paradeDays).set({ attendanceConfirmedAt: new Date() }).where(eq(schema.paradeDays.id, dayId));
+  {
+    const b = db.batch();
+    const keepIds = new Set(ids);
+    const oldAtt = await db.find("dayAttendance", { dayId });
+    oldAtt.filter((a) => !keepIds.has(a.dancerId)).forEach((a) => b.delete("dayAttendance", a.id));
+    ids.forEach((dancerId) => b.set("dayAttendance", { id: key(dayId, dancerId), dayId, dancerId }));
+    b.update("paradeDays", dayId, { attendanceConfirmedAt: new Date() });
     // Wer nicht (mehr) da ist, fliegt aus der Einteilung – auch aus manuellen Einträgen.
-    await tx
-      .delete(schema.assignments)
-      .where(and(inArray(schema.assignments.paradeId, loaded.parades.map((p) => p.id)), notInArray(schema.assignments.dancerId, ids)));
-  });
+    loaded.parades[0].assignments.filter((a) => !keepIds.has(a.dancerId)).forEach((a) => b.delete("assignments", a.id));
+    await b.commit();
+  }
   await audit(user.id, "anwesenheit_bestätigt", "parade_day", dayId, { anzahl: ids.length });
   // Abmeldungen von Personen, die jetzt nicht mehr anwesend sind, sind damit erledigt
-  await db
-    .update(schema.absenceReports)
-    .set({ handledAt: new Date() })
-    .where(and(eq(schema.absenceReports.dayId, dayId), isNull(schema.absenceReports.handledAt), notInArray(schema.absenceReports.dancerId, ids)));
+  {
+    const b = db.batch();
+    (await db.find("absenceReports", { dayId, handledAt: null }))
+      .filter((a) => !ids.includes(a.dancerId))
+      .forEach((a) => b.update("absenceReports", a.id, { handledAt: new Date() }));
+    await b.commit();
+  }
 
   const keep = f.get("mode") !== "neu";
   const run = await runAllocation(dayId, user.id, { keep });
@@ -208,19 +200,11 @@ export async function confirmAttendanceAndAssign(dayId: string, f: FormData) {
 /* ================================================================== */
 
 async function seasonFor(date: string) {
-  const [s] = await db
-    .select()
-    .from(schema.seasons)
-    .where(and(lte(schema.seasons.startsOn, date), gte(schema.seasons.endsOn, date)))
-    .limit(1);
+  const s = (await db.find("seasons", {})).find((x) => x.startsOn <= date && x.endsOn >= date);
   if (s) return s;
   const d = new Date(`${date}T12:00:00`);
   const y = d.getMonth() >= 10 ? d.getFullYear() : d.getFullYear() - 1;
-  const [created] = await db
-    .insert(schema.seasons)
-    .values({ name: `Session ${y}/${String(y + 1).slice(2)}`, startsOn: `${y}-11-01`, endsOn: `${y + 1}-10-31` })
-    .returning();
-  return created;
+  return db.insert("seasons", { name: `Session ${y}/${String(y + 1).slice(2)}`, startsOn: `${y}-11-01`, endsOn: `${y + 1}-10-31`, isActive: false });
 }
 
 export async function createDay(f: FormData) {
@@ -228,7 +212,7 @@ export async function createDay(f: FormData) {
   const date = str(f, "date");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) back("/einstellungen/tage", "Bitte ein gültiges Datum wählen.", "error");
   const season = await seasonFor(date);
-  const [day] = await db.insert(schema.paradeDays).values({ seasonId: season.id, date, title: str(f, "title") || null }).returning();
+  const day = await db.insert("paradeDays", { seasonId: season.id, date, title: str(f, "title") || null, status: "draft", attendanceConfirmedAt: null, publishedAt: null, isDemo: false });
   await ensureDayParade(day.id);
   await audit(user.id, "angelegt", "parade_day", day.id, { date });
   back("/einstellungen/tage", `Aufzugstag ${date.split("-").reverse().join(".")} angelegt.`);
@@ -238,8 +222,10 @@ export async function updateDay(dayId: string, f: FormData) {
   const user = await requireAdmin();
   const date = str(f, "date");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) back(`/einstellungen/tage/${dayId}`, "Bitte ein gültiges Datum wählen.", "error");
-  const [before] = await db.select().from(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
-  await db.update(schema.paradeDays).set({ date, title: str(f, "title") || null }).where(eq(schema.paradeDays.id, dayId));
+  const before = await db.get("paradeDays", dayId);
+  if (!before) back("/einstellungen/tage", "Aufzugstag nicht gefunden.", "error");
+  const season = await seasonFor(date);
+  await db.update("paradeDays", dayId, { date, title: str(f, "title") || null, seasonId: season.id });
   await audit(user.id, "bearbeitet", "parade_day", dayId, { date });
   // Verschoben, nachdem schon veröffentlicht wurde → Eingeteilte informieren
   let info = "";
@@ -258,9 +244,9 @@ export async function updateDay(dayId: string, f: FormData) {
 
 export async function deleteDay(dayId: string) {
   const user = await requireAdmin();
-  const [day] = await db.select().from(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
+  const day = await db.get("paradeDays", dayId);
   const affected = day?.publishedAt && day.date >= new Date().toISOString().slice(0, 10) ? await publishedDancerIds(dayId) : [];
-  await db.delete(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
+  await deleteDayCascade(dayId);
   await audit(user.id, "gelöscht", "parade_day", dayId);
   // Abgesagt, obwohl schon veröffentlicht → Eingeteilte informieren (Benachrichtigung ohne Tagesbezug, da der Tag gelöscht ist)
   const n = day ? await notifyDancers(affected, "Aufzugstag entfällt", `Der Aufzugstag am ${formatDate(day.date)}${day.title ? ` (${day.title})` : ""} entfällt. Deine Einteilung für diesen Tag ist damit hinfällig.`, null) : 0;
@@ -295,9 +281,11 @@ export async function createDancer(f: FormData) {
   const user = await requireAdmin();
   const v = dancerValues(f);
   if (!v) back("/einstellungen/taenzer/neu", "Vor- und Nachname sind Pflicht.", "error");
-  const [d] = await db.insert(schema.dancers).values({ ...v, active: true }).returning();
+  const d = await db.insert("dancers", { ...v, active: true, role: null, photoUrl: null, isDemo: false, createdAt: new Date() });
   const danceIds = f.getAll("dances").map(Number);
-  if (danceIds.length) await db.insert(schema.dancerDances).values(danceIds.map((danceId) => ({ dancerId: d.id, danceId })));
+  const b = db.batch();
+  danceIds.forEach((danceId) => b.set("dancerDances", { id: key(d.id, danceId), dancerId: d.id, danceId }));
+  await b.commit();
   await syncDancerPhone(d.id, str(f, "phone"), `/einstellungen/taenzer/${d.id}`);
   await audit(user.id, "angelegt", "dancer", d.id);
   back(
@@ -311,11 +299,13 @@ export async function updateDancer(dancerId: string, f: FormData) {
   const v = dancerValues(f);
   if (!v) back(`/einstellungen/taenzer/${dancerId}`, "Vor- und Nachname sind Pflicht.", "error");
   const danceIds = f.getAll("dances").map(Number);
-  await db.transaction(async (tx) => {
-    await tx.update(schema.dancers).set(v).where(eq(schema.dancers.id, dancerId));
-    await tx.delete(schema.dancerDances).where(eq(schema.dancerDances.dancerId, dancerId));
-    if (danceIds.length) await tx.insert(schema.dancerDances).values(danceIds.map((danceId) => ({ dancerId, danceId })));
-  });
+  {
+    const b = db.batch();
+    b.update("dancers", dancerId, v);
+    (await db.find("dancerDances", { dancerId })).filter((e) => !danceIds.includes(e.danceId)).forEach((e) => b.delete("dancerDances", e.id));
+    danceIds.forEach((danceId) => b.set("dancerDances", { id: key(dancerId, danceId), dancerId, danceId }));
+    await b.commit();
+  }
   if (f.has("phone")) await syncDancerPhone(dancerId, str(f, "phone"), `/einstellungen/taenzer/${dancerId}`);
   await audit(user.id, "bearbeitet", "dancer", dancerId, { tänze: danceIds });
   back(`/einstellungen/taenzer/${dancerId}`, "Gespeichert.");
@@ -324,12 +314,12 @@ export async function updateDancer(dancerId: string, f: FormData) {
 export async function deleteDancer(dancerId: string) {
   const user = await requireAdmin();
   // Datenschutz: das zugehörige Tänzer-Konto (Login, Geräte, Sitzungen) mit löschen – Admin-/Vorstandskonten bleiben, nur die Verknüpfung entfällt
-  const accounts = await db.select().from(schema.users).where(eq(schema.users.dancerId, dancerId));
+  const accounts = await db.find("users", { dancerId });
   for (const a of accounts) {
-    if (a.role === "dancer") await db.delete(schema.users).where(eq(schema.users.id, a.id));
-    else await db.update(schema.users).set({ dancerId: null }).where(eq(schema.users.id, a.id));
+    if (a.role === "dancer") await deleteUserCascade(a.id);
+    else await db.update("users", a.id, { dancerId: null });
   }
-  await db.delete(schema.dancers).where(eq(schema.dancers.id, dancerId));
+  await deleteDancerCascade(dancerId);
   await audit(user.id, "gelöscht", "dancer", dancerId, { kontenGeloescht: accounts.filter((a) => a.role === "dancer").length });
   back("/einstellungen/taenzer", "Tänzer gelöscht.");
 }
@@ -341,24 +331,24 @@ export async function deleteDancer(dancerId: string) {
  * Die Person aktiviert es selbst über den Gruppenlink (Nummer eingeben → Passwort festlegen).
  */
 async function syncDancerPhone(dancerId: string, raw: string, path: string) {
-  const [account] = await db.select().from(schema.users).where(eq(schema.users.dancerId, dancerId));
+  const account = await db.first("users", { dancerId });
   if (!raw) {
-    if (account && !account.passwordHash && !account.email && account.role === "dancer") await db.delete(schema.users).where(eq(schema.users.id, account.id));
-    else if (account) await db.update(schema.users).set({ phone: null }).where(eq(schema.users.id, account.id));
+    if (account && !account.passwordHash && !account.email && account.role === "dancer") await deleteUserCascade(account.id);
+    else if (account) await db.update("users", account.id, { phone: null });
     return;
   }
   const phone = normalizePhone(raw);
   if (!phone) back(path, "Die Handynummer ist ungültig. Beispiel: 0170 1234567", "error");
-  const [other] = await db.select().from(schema.users).where(eq(schema.users.phone, phone));
+  const other = await db.first("users", { phone });
   if (other && other.id !== account?.id) {
     if (other.dancerId && other.dancerId !== dancerId) back(path, "Diese Handynummer gehört bereits zu einer anderen Person.", "error");
     // z. B. ein Admin-Konto ohne Tänzer: mit diesem Tänzer verknüpfen statt doppelt anlegen
-    await db.update(schema.users).set({ dancerId }).where(eq(schema.users.id, other.id));
-    if (account) await db.delete(schema.users).where(eq(schema.users.id, account.id));
+    await db.update("users", other.id, { dancerId });
+    if (account) await deleteUserCascade(account.id);
     return;
   }
-  if (account) await db.update(schema.users).set({ phone }).where(eq(schema.users.id, account.id));
-  else await db.insert(schema.users).values({ phone, role: "dancer", dancerId });
+  if (account) await db.update("users", account.id, { phone });
+  else await db.insert("users", newUser({ phone, role: "dancer", dancerId }));
 }
 
 /** Admin oder Vorstand/Korpsstab anlegen (oder eine vorhandene Nummer zur Rolle befördern). */
@@ -369,9 +359,9 @@ export async function createStaffAccount(f: FormData) {
   const phone = normalizePhone(str(f, "phone"));
   const role = f.get("role") === "admin" ? "admin" : "vorstand";
   if (!phone) back(path, "Bitte eine gültige Handynummer angeben.", "error");
-  const [existing] = await db.select().from(schema.users).where(eq(schema.users.phone, phone));
-  if (existing) await db.update(schema.users).set({ role, name: existing.name ?? (name || null) }).where(eq(schema.users.id, existing.id));
-  else await db.insert(schema.users).values({ phone, role, name: name || null });
+  const existing = await db.first("users", { phone });
+  if (existing) await db.update("users", existing.id, { role, name: existing.name ?? (name || null) });
+  else await db.insert("users", newUser({ phone, role, name: name || null }));
   await audit(admin.id, "konto_angelegt", "user", phone, { role });
   back(path, `${ROLE_LABEL[role]}-Konto für ${formatPhone(phone)} angelegt. Die Person meldet sich über den Gruppenlink an.`);
 }
@@ -380,10 +370,10 @@ export async function createStaffAccount(f: FormData) {
 export async function removeStaffAccount(userId: string) {
   const admin = await requireAdmin();
   if (userId === admin.id) back("/einstellungen/regeln", "Du kannst dir die Rechte nicht selbst entziehen.", "error");
-  const [u] = await db.select().from(schema.users).where(eq(schema.users.id, userId));
+  const u = await db.get("users", userId);
   if (!u) back("/einstellungen/regeln");
-  if (u.dancerId) await db.update(schema.users).set({ role: "dancer" }).where(eq(schema.users.id, userId));
-  else await db.delete(schema.users).where(eq(schema.users.id, userId));
+  if (u.dancerId) await db.update("users", userId, { role: "dancer" });
+  else await deleteUserCascade(userId);
   await audit(admin.id, "rechte_entzogen", "user", userId);
   back("/einstellungen/regeln", "Rechte entzogen.");
 }
@@ -411,9 +401,9 @@ export async function saveMyPhone(f: FormData) {
   const path = "/einstellungen/profil";
   const phone = normalizePhone(str(f, "phone"));
   if (!phone) back(path, "Bitte eine gültige Handynummer angeben.", "error");
-  const [other] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.phone, phone));
+  const other = await db.first("users", { phone });
   if (other && other.id !== u.id) back(path, "Diese Handynummer ist bereits einem anderen Konto zugeordnet.", "error");
-  await db.update(schema.users).set({ phone }).where(eq(schema.users.id, u.id));
+  await db.update("users", u.id, { phone });
   await audit(u.id, "handynummer_geaendert", "user", u.id);
   back(path, `Gespeichert. Du meldest dich ab jetzt mit ${formatPhone(phone)} an.`);
 }
@@ -438,15 +428,16 @@ export async function saveSettings(f: FormData) {
     erfahrenExerzieren: f.get("special_erfahrenExerzieren") !== null,
     erfahrenGarde: f.get("special_erfahrenGarde") !== null,
   });
-  await db.delete(schema.danceConflicts);
+  await db.deleteWhere("danceConflicts", {});
   const pairs = f.getAll("conflict").map(String);
-  if (pairs.length)
-    await db.insert(schema.danceConflicts).values(
-      pairs.map((p) => {
-        const [a, b] = p.split("-").map(Number);
-        return { danceA: a, danceB: b };
-      }),
-    );
+  {
+    const b = db.batch();
+    pairs.forEach((p) => {
+      const [danceA, danceB] = p.split("-").map(Number);
+      b.set("danceConflicts", { id: key(danceA, danceB), danceA, danceB });
+    });
+    await b.commit();
+  }
   await audit(user.id, "einstellungen", "settings", null, { max, pairs, rules });
   back("/einstellungen/regeln", "Regeln gespeichert. Sie gelten ab der nächsten Einteilung.");
 }
@@ -457,7 +448,7 @@ export async function saveMyTiefschritt(f: FormData) {
   const u = await requireUser();
   if (!u.dancerId) back("/einstellungen/profil", "Dieses Konto ist keinem Tänzer zugeordnet.", "error");
   const value = f.get("tiefschritt") !== null;
-  await db.update(schema.dancers).set({ tiefschritt: value }).where(eq(schema.dancers.id, u.dancerId));
+  await db.update("dancers", u.dancerId, { tiefschritt: value });
   await audit(u.id, "tiefschritt", "dancer", u.dancerId, { value });
   back("/einstellungen/profil", value ? "Gespeichert: Du kannst Tiefschritte." : "Gespeichert: Keine Tiefschritte.");
 }
@@ -467,10 +458,10 @@ export async function linkMyDancer(f: FormData) {
   const u = await requireAdmin();
   const dancerId = str(f, "dancerId");
   if (dancerId) {
-    const [other] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.dancerId, dancerId));
+    const other = await db.first("users", { dancerId });
     if (other && other.id !== u.id) back("/einstellungen/profil", "Diese Person hat bereits ein eigenes Konto.", "error");
   }
-  await db.update(schema.users).set({ dancerId: dancerId || null }).where(eq(schema.users.id, u.id));
+  await db.update("users", u.id, { dancerId: dancerId || null });
   await audit(u.id, "konto_verknuepft", "user", u.id, { dancerId: dancerId || null });
   back("/einstellungen/profil", dancerId ? "Dein Konto ist jetzt mit deinem Tänzer verknüpft." : "Verknüpfung entfernt.");
 }
@@ -481,12 +472,12 @@ export async function linkMyDancer(f: FormData) {
 
 export async function changePassword(f: FormData) {
   const u = await requireUser();
-  const [row] = await db.select().from(schema.users).where(eq(schema.users.id, u.id));
-  if (!row.passwordHash || !(await verifyPassword(str(f, "current"), row.passwordHash)))
+  const row = await db.get("users", u.id);
+  if (!row?.passwordHash || !(await verifyPassword(str(f, "current"), row.passwordHash)))
     back("/einstellungen/profil", "Aktuelles Passwort ist falsch.", "error");
   const next = String(f.get("next") ?? "");
   if (next.length < 8) back("/einstellungen/profil", "Das neue Passwort braucht mindestens 8 Zeichen.", "error");
-  await db.update(schema.users).set({ passwordHash: await hashPassword(next) }).where(eq(schema.users.id, u.id));
+  await db.update("users", u.id, { passwordHash: await hashPassword(next) });
   back("/einstellungen/profil", "Passwort geändert.");
 }
 
@@ -495,30 +486,32 @@ const subSchema = z.object({ endpoint: z.string().url(), keys: z.object({ p256dh
 export async function savePushSubscription(sub: unknown) {
   const u = await requireUser();
   const s = subSchema.parse(sub);
-  await db
-    .insert(schema.pushSubscriptions)
-    .values({ userId: u.id, endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth })
-    .onConflictDoUpdate({ target: schema.pushSubscriptions.endpoint, set: { userId: u.id, p256dh: s.keys.p256dh, auth: s.keys.auth } });
+  // Ein Gerät = ein Eintrag (ID aus der Geräteadresse), auch wenn sich auf dem Gerät jemand anderes anmeldet
+  await db.set("pushSubscriptions", { id: sha256(s.endpoint), userId: u.id, endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth, createdAt: new Date() });
   return { ok: true };
 }
 
 export async function removePushSubscription(endpoint: string) {
   const u = await requireUser();
-  await db
-    .delete(schema.pushSubscriptions)
-    .where(and(eq(schema.pushSubscriptions.endpoint, endpoint), eq(schema.pushSubscriptions.userId, u.id)));
+  const sub = await db.get("pushSubscriptions", sha256(endpoint));
+  if (sub?.userId === u.id) await db.delete("pushSubscriptions", sub.id);
   return { ok: true };
+}
+
+/** Öffentlicher Push-Schlüssel für den Browser (nicht geheim). */
+export async function getPushPublicKey() {
+  const { getVapid } = await import("@/lib/push");
+  return (await getVapid()).publicKey;
 }
 
 /** Testnachricht an die eigenen Geräte. */
 export async function sendTestPush() {
   const u = await requireUser();
   const webpush = await import("web-push");
-  if (!process.env.VAPID_PRIVATE_KEY || !process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY)
-    return { ok: false, message: "Push ist auf dem Server nicht eingerichtet." };
-  const { vapidSubject } = await import("@/lib/push");
-  webpush.setVapidDetails(vapidSubject(), process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
-  const subs = await db.select().from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, u.id));
+  const { vapidSubject, getVapid } = await import("@/lib/push");
+  const v = await getVapid();
+  webpush.setVapidDetails(vapidSubject(), v.publicKey, v.privateKey);
+  const subs = await db.find("pushSubscriptions", { userId: u.id });
   if (!subs.length) return { ok: false, message: "Für dein Konto ist kein Gerät registriert. Bitte Benachrichtigungen deaktivieren und erneut aktivieren." };
   let sent = 0;
   const errors: string[] = [];
@@ -532,7 +525,7 @@ export async function sendTestPush() {
       sent++;
     } catch (e) {
       const code = (e as { statusCode?: number }).statusCode;
-      if (code === 404 || code === 410) await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, s.id));
+      if (code === 404 || code === 410) await db.delete("pushSubscriptions", s.id);
       errors.push(code === 404 || code === 410 ? "abgelaufenes Gerät entfernt" : `Fehler ${code ?? "Netzwerk"}`);
       console.error("Test-Push fehlgeschlagen", code, (e as { body?: string }).body ?? (e as Error).message);
     }
@@ -549,8 +542,8 @@ export async function sendTestPush() {
 /** Einwilligung widerrufen: Push-Abos weg, abmelden; beim nächsten Anmelden wird erneut gefragt. */
 export async function withdrawConsent() {
   const u = await requireUser();
-  await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, u.id));
-  await db.update(schema.users).set({ privacyVersion: 0, privacyAcceptedAt: null }).where(eq(schema.users.id, u.id));
+  await db.deleteWhere("pushSubscriptions", { userId: u.id });
+  await db.update("users", u.id, { privacyVersion: 0, privacyAcceptedAt: null });
   await audit(u.id, "datenschutz_widerrufen", "user", u.id);
   await destroySession();
   redirect("/login?widerrufen=1");
@@ -561,12 +554,12 @@ export async function deleteMyAccount(f: FormData) {
   const u = await requireUser();
   if (str(f, "confirm").toUpperCase() !== "LÖSCHEN") back("/einstellungen/datenschutz", "Bitte zur Bestätigung LÖSCHEN eintippen.", "error");
   if (u.role === "admin") {
-    const admins = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.role, "admin"));
+    const admins = await db.find("users", { role: "admin" });
     if (admins.length <= 1) back("/einstellungen/datenschutz", "Du bist der einzige Admin. Lege zuerst einen weiteren Admin an.", "error");
   }
   await audit(u.id, "konto_selbst_geloescht", "user", u.id);
-  await db.delete(schema.users).where(eq(schema.users.id, u.id));
   await destroySession();
+  await deleteUserCascade(u.id);
   redirect("/login?geloescht=1");
 }
 
@@ -587,16 +580,13 @@ export async function reportAbsence(dayId: string, f: FormData) {
   const user = await requireUser();
   const path = `/einteilung?tag=${dayId}`;
   if (!user.dancerId) back(path, "Dein Konto ist mit keinem Tänzer verknüpft.", "error");
-  const [day] = await db.select().from(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
+  const day = await db.get("paradeDays", dayId);
   if (!day || day.date < new Date().toISOString().slice(0, 10)) back(path, "Für vergangene Tage ist keine Abmeldung möglich.", "error");
   const note = str(f, "note").slice(0, 120) || null;
-  await db
-    .insert(schema.absenceReports)
-    .values({ dayId, dancerId: user.dancerId, note })
-    .onConflictDoUpdate({ target: [schema.absenceReports.dayId, schema.absenceReports.dancerId], set: { note, createdAt: new Date(), handledAt: null } });
+  await db.set("absenceReports", { id: key(dayId, user.dancerId), dayId, dancerId: user.dancerId, note, createdAt: new Date(), handledAt: null });
   await audit(user.id, "abgemeldet", "parade_day", dayId);
-  const [me] = await db.select().from(schema.dancers).where(eq(schema.dancers.id, user.dancerId));
-  const admins = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.role, "admin"));
+  const me = await db.get("dancers", user.dancerId);
+  const admins = await db.find("users", { role: "admin" });
   await sendPushToUsers(
     admins.map((a) => a.id),
     {
@@ -610,31 +600,29 @@ export async function reportAbsence(dayId: string, f: FormData) {
 
 export async function withdrawAbsence(dayId: string) {
   const user = await requireUser();
-  if (user.dancerId)
-    await db
-      .delete(schema.absenceReports)
-      .where(and(eq(schema.absenceReports.dayId, dayId), eq(schema.absenceReports.dancerId, user.dancerId), isNull(schema.absenceReports.handledAt)));
+  if (user.dancerId) {
+    const r = await db.get("absenceReports", key(dayId, user.dancerId));
+    if (r && !r.handledAt) await db.delete("absenceReports", r.id);
+  }
   back(`/einteilung?tag=${dayId}`, "Abmeldung zurückgenommen.");
 }
 
 /** Admin: offene Abmeldungen übernehmen – aus der Anwesenheit nehmen, Lücken füllen, Einteilung stabil halten und veröffentlichen. */
 export async function applyAbsences(dayId: string) {
   const user = await requireAdmin();
-  const open = await db
-    .select()
-    .from(schema.absenceReports)
-    .where(and(eq(schema.absenceReports.dayId, dayId), isNull(schema.absenceReports.handledAt)));
+  const open = await db.find("absenceReports", { dayId, handledAt: null });
   const path = `/einteilung?tag=${dayId}`;
   if (!open.length) back(path, "Keine offenen Abmeldungen.");
   const ids = open.map((a) => a.dancerId);
   const loaded = await loadDay(dayId);
   if (!loaded) back("/einteilung", "Aufzugstag nicht gefunden.", "error");
-  await db.transaction(async (tx) => {
-    await tx.delete(schema.dayAttendance).where(and(eq(schema.dayAttendance.dayId, dayId), inArray(schema.dayAttendance.dancerId, ids)));
-    if (loaded.parades.length)
-      await tx.delete(schema.assignments).where(and(inArray(schema.assignments.paradeId, loaded.parades.map((p) => p.id)), inArray(schema.assignments.dancerId, ids)));
-    await tx.update(schema.absenceReports).set({ handledAt: new Date() }).where(inArray(schema.absenceReports.id, open.map((a) => a.id)));
-  });
+  {
+    const b = db.batch();
+    ids.forEach((dancerId) => b.delete("dayAttendance", key(dayId, dancerId)));
+    loaded.parades[0].assignments.filter((a) => ids.includes(a.dancerId)).forEach((a) => b.delete("assignments", a.id));
+    open.forEach((a) => b.update("absenceReports", a.id, { handledAt: new Date() }));
+    await b.commit();
+  }
   await audit(user.id, "abmeldungen_uebernommen", "parade_day", dayId, { anzahl: ids.length });
   if (!loaded.day.attendanceConfirmedAt) back(path, `${ids.length} Abmeldung(en) übernommen. Sie werden beim Import der Anwesenheit berücksichtigt.`);
   await runAllocation(dayId, user.id, { keep: true });
@@ -646,6 +634,33 @@ export async function applyAbsences(dayId: string) {
 /** Admin: Abmeldung zur Kenntnis nehmen, ohne die Einteilung zu ändern. */
 export async function dismissAbsence(id: string, dayId: string) {
   await requireAdmin();
-  await db.update(schema.absenceReports).set({ handledAt: new Date() }).where(eq(schema.absenceReports.id, id));
+  await db.update("absenceReports", id, { handledAt: new Date() });
   back(`/einteilung?tag=${dayId}`, "Abmeldung als erledigt markiert.");
+}
+
+/* ================================================================== */
+/* Umzug: Daten erneut aus der bisherigen App übernehmen               */
+/* ================================================================== */
+
+/** Ersetzt ALLE Daten hier durch den aktuellen Stand der bisherigen App (für den endgültigen Wechsel). */
+export async function reimportLegacy(f: FormData) {
+  const admin = await requireAdmin();
+  const path = "/einstellungen/regeln#umzug";
+  if (str(f, "confirm").toUpperCase() !== "ÜBERNEHMEN") back(path, "Bitte zur Bestätigung ÜBERNEHMEN eintippen.", "error");
+  const { fetchLegacy, importLegacy } = await import("@/lib/import");
+  const { createSession } = await import("@/lib/auth");
+  let r: Awaited<ReturnType<typeof importLegacy>>;
+  try {
+    r = await importLegacy(await fetchLegacy(str(f, "url"), str(f, "phone"), String(f.get("password") ?? "")));
+  } catch (e) {
+    back(path, (e as Error).message, "error");
+  }
+  // Alle Sitzungen wurden ersetzt – die eigene Anmeldung neu anlegen
+  const phone = normalizePhone(str(f, "phone"));
+  const me = (phone && (await db.first("users", { phone }))) || (await db.get("users", admin.id));
+  if (me) {
+    await createSession(me.id);
+    await audit(me.id, "datenuebernahme", "settings", null, r);
+  }
+  back("/einteilung", `Daten neu übernommen: ${r.dancers} Tänzer, ${r.users} Konten, ${r.days} Aufzugstage, ${r.assignments} Einteilungen, ${r.devices} Push-Geräte.`);
 }

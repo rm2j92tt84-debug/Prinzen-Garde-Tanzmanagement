@@ -1,5 +1,4 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db, byName } from "@/db";
 import { KORPS } from "@/lib/formations";
 import { requireAdmin } from "@/lib/auth";
 import { formatDate, loadDay } from "@/lib/days";
@@ -12,7 +11,7 @@ import { confirmAttendanceAndAssign, matchAttendanceText } from "@/app/(app)/act
 export default async function AttendancePage({ searchParams }: { searchParams: Promise<{ tag?: string; msg?: string; tone?: string }> }) {
   await requireAdmin();
   const sp = await searchParams;
-  const days = await db.select().from(schema.paradeDays).orderBy(asc(schema.paradeDays.date));
+  const days = (await db.find("paradeDays", {})).sort((a, b) => a.date.localeCompare(b.date));
   const today = new Date().toISOString().slice(0, 10);
   const day = days.find((d) => d.id === sp.tag) ?? days.find((d) => d.date >= today) ?? days.at(-1);
   const header = (
@@ -37,16 +36,15 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   const loaded = (await loadDay(day.id))!;
   const dancers = (
     await db
-      .select({ id: schema.dancers.id, firstName: schema.dancers.firstName, lastName: schema.dancers.lastName, korps: schema.dancers.korps })
-      .from(schema.dancers)
-      .where(eq(schema.dancers.active, true))
-      .orderBy(asc(schema.dancers.lastName), asc(schema.dancers.firstName))
-  ).map((d) => ({ ...d, role: d.korps && d.korps in KORPS ? KORPS[d.korps as keyof typeof KORPS] : "Ohne Korps" }));
-  const absent = await db
-    .select({ firstName: schema.dancers.firstName, lastName: schema.dancers.lastName, note: schema.absenceReports.note })
-    .from(schema.absenceReports)
-    .innerJoin(schema.dancers, eq(schema.dancers.id, schema.absenceReports.dancerId))
-    .where(and(eq(schema.absenceReports.dayId, day.id), isNull(schema.absenceReports.handledAt)));
+      .find("dancers", { active: true })
+  )
+    .sort(byName)
+    .map((d) => ({ id: d.id, firstName: d.firstName, lastName: d.lastName, korps: d.korps })).map((d) => ({ ...d, role: d.korps && d.korps in KORPS ? KORPS[d.korps as keyof typeof KORPS] : "Ohne Korps" }));
+  const reports = await db.find("absenceReports", { dayId: day.id, handledAt: null });
+  const reportDancers = new Map((await db.getMany("dancers", reports.map((r) => r.dancerId))).map((d) => [d.id, d]));
+  const absent = reports
+    .filter((r) => reportDancers.has(r.dancerId))
+    .map((r) => ({ firstName: reportDancers.get(r.dancerId)!.firstName, lastName: reportDancers.get(r.dancerId)!.lastName, note: r.note }));
   const hasExisting = loaded.parades.some((p) => p.assignments.length > 0);
 
   return (

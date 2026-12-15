@@ -1,7 +1,6 @@
 "use server";
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db } from "@/db";
 import { createSession, destroySession, verifyPassword } from "@/lib/auth";
 import { normalizePhone } from "@/lib/phone";
 import { tooManyAttempts } from "@/lib/ratelimit";
@@ -12,8 +11,7 @@ export async function login(formData: FormData) {
   const password = String(formData.get("password") ?? "");
   if (await tooManyAttempts("login", 20)) redirect("/login?fehler=zuviele");
   const phone = id.includes("@") ? null : normalizePhone(id);
-  const where = phone ? eq(schema.users.phone, phone) : eq(schema.users.email, id.toLowerCase());
-  const [user] = await db.select().from(schema.users).where(where).limit(1);
+  const user = phone ? await db.first("users", { phone }) : id ? await db.first("users", { email: id.toLowerCase() }) : null;
   // Gleiche Antwort für unbekannte Nummer und falsches Passwort.
   if (!user?.passwordHash || !(await verifyPassword(password, user.passwordHash))) redirect("/login?fehler=1");
   await createSession(user.id);

@@ -1,13 +1,12 @@
 import { appOrigin } from "@/lib/origin";
-import { desc, eq, inArray } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db } from "@/db";
 import { requireAdmin } from "@/lib/auth";
 import { getDances } from "@/lib/days";
 import { getSettings } from "@/lib/settings";
 import { Flash } from "@/components/flash";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Badge, Card, CardHeader, Field, inputClass, PageHeader, cn } from "@/components/ui";
-import { createStaffAccount, removeStaffAccount, renewJoinLink, resetUserAccount, saveLegal, saveSettings } from "@/app/(app)/actions";
+import { createStaffAccount, reimportLegacy, removeStaffAccount, renewJoinLink, resetUserAccount, saveLegal, saveSettings } from "@/app/(app)/actions";
 import { LEGAL_FIELDS, legalComplete } from "@/lib/legal";
 import { FORMATIONS, GROUPS, GROUP_KEYS } from "@/lib/formations";
 import { JoinLinkShare } from "@/components/invite-share";
@@ -19,18 +18,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const [settings, dances, conflicts, staff, log] = await Promise.all([
     getSettings(),
     getDances(),
-    db.select().from(schema.danceConflicts),
-    db
-      .select({ id: schema.users.id, role: schema.users.role, name: schema.users.name, phone: schema.users.phone, email: schema.users.email, active: schema.users.passwordHash, firstName: schema.dancers.firstName, lastName: schema.dancers.lastName })
-      .from(schema.users)
-      .leftJoin(schema.dancers, eq(schema.dancers.id, schema.users.dancerId))
-      .where(inArray(schema.users.role, ["admin", "vorstand"])),
-    db
-      .select({ at: schema.auditLog.at, action: schema.auditLog.action, entity: schema.auditLog.entity, email: schema.users.email, phone: schema.users.phone, name: schema.users.name })
-      .from(schema.auditLog)
-      .leftJoin(schema.users, eq(schema.users.id, schema.auditLog.userId))
-      .orderBy(desc(schema.auditLog.at))
-      .limit(25),
+    db.find("danceConflicts", {}),
+    staffAccounts(),
+    recentLog(),
   ]);
   const pairs = dances.flatMap((a, i) => dances.slice(i + 1).map((b) => [a, b] as const));
   const origin = await appOrigin();
@@ -210,8 +200,42 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               ))}
             </ul>
           </Card>
+          <Card id="umzug">
+            <CardHeader title="Umzug: Daten erneut übernehmen" sub="Ersetzt ALLE Daten hier durch den aktuellen Stand der bisherigen App" />
+            <form action={reimportLegacy} className="space-y-3 p-5">
+              <p className="text-xs text-muted">
+                Nur für den endgültigen Wechsel gedacht, falls in der bisherigen App zwischenzeitlich noch gearbeitet wurde. Änderungen, die hier seit der
+                letzten Übernahme gemacht wurden, gehen dabei verloren.
+              </p>
+              <input name="url" type="url" required defaultValue="https://prinzen-garde-tanzmanagement-qeu8.onrender.com" className={inputClass} aria-label="Adresse der bisherigen App" />
+              <input name="phone" type="tel" required placeholder="Admin-Handynummer (bisherige App)" className={inputClass} />
+              <input name="password" type="password" required placeholder="Passwort (bisherige App)" className={inputClass} />
+              <input name="confirm" required placeholder="Zur Bestätigung ÜBERNEHMEN eintippen" className={inputClass} />
+              <ConfirmButton variant="secondary" confirm="Wirklich alle Daten hier durch die der bisherigen App ersetzen?">Daten übernehmen</ConfirmButton>
+            </form>
+          </Card>
         </div>
       </div>
     </>
   );
+}
+
+/** Admin- und Vorstandskonten mit verknüpftem Tänzernamen. */
+async function staffAccounts() {
+  const users = await db.find("users", { role: { in: ["admin", "vorstand"] } });
+  const dancers = new Map((await db.getMany("dancers", users.flatMap((u) => (u.dancerId ? [u.dancerId] : [])))).map((d) => [d.id, d]));
+  return users.map((u) => {
+    const d = u.dancerId ? dancers.get(u.dancerId) : undefined;
+    return { id: u.id, role: u.role, name: u.name, phone: u.phone, email: u.email, active: !!u.passwordHash, firstName: d?.firstName ?? null, lastName: d?.lastName ?? null };
+  });
+}
+
+/** Die letzten 25 Protokolleinträge mit Konto. */
+async function recentLog() {
+  const log = await db.latest("auditLog", "at", 25);
+  const users = new Map((await db.getMany("users", log.flatMap((l) => (l.userId ? [l.userId] : [])))).map((u) => [u.id, u]));
+  return log.map((l) => {
+    const u = l.userId ? users.get(l.userId) : undefined;
+    return { at: l.at, action: l.action, entity: l.entity, email: u?.email ?? null, phone: u?.phone ?? null, name: u?.name ?? null };
+  });
 }

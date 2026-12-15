@@ -1,16 +1,11 @@
 import { redirect } from "next/navigation";
-import { and, eq, gt } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db } from "@/db";
 import { hashPassword, sha256 } from "@/lib/password";
 import { Button, Crest, Field, inputClass, Notice } from "@/components/ui";
 
 async function findInvite(token: string) {
-  const [u] = await db
-    .select()
-    .from(schema.users)
-    .where(and(eq(schema.users.inviteTokenHash, sha256(token)), gt(schema.users.inviteExpiresAt, new Date())))
-    .limit(1);
-  return u;
+  const u = await db.first("users", { inviteTokenHash: sha256(token) });
+  return u && u.inviteExpiresAt && u.inviteExpiresAt > new Date() ? u : undefined;
 }
 
 export default async function InvitePage({
@@ -30,10 +25,7 @@ export default async function InvitePage({
     if (!u) redirect(`/einladung/${token}`);
     const pw = String(formData.get("password") ?? "");
     if (pw.length < 8 || pw !== formData.get("password2")) redirect(`/einladung/${token}?fehler=1`);
-    await db
-      .update(schema.users)
-      .set({ passwordHash: await hashPassword(pw), inviteTokenHash: null, inviteExpiresAt: null })
-      .where(eq(schema.users.id, u.id));
+    await db.update("users", u.id, { passwordHash: await hashPassword(pw), inviteTokenHash: null, inviteExpiresAt: null });
     redirect("/login?ok=1");
   }
 

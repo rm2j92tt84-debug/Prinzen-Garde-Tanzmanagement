@@ -1,5 +1,5 @@
 /** Fassung der Datenschutzhinweise. Erhöhen, wenn sich die Hinweise wesentlich ändern – dann wird erneut zugestimmt. */
-export const PRIVACY_VERSION = 1;
+export const PRIVACY_VERSION = 2;
 export const PRIVACY_DATE = "15.12.2026";
 
 /** Angaben des Vereins für Impressum und Datenschutzhinweise (pflegt ein Admin unter „Regeln & Admins“). */

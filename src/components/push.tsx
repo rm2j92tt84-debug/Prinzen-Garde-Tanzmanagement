@@ -1,9 +1,10 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { removePushSubscription, savePushSubscription, sendTestPush } from "@/app/(app)/actions";
+import { getPushPublicKey, removePushSubscription, savePushSubscription, sendTestPush } from "@/app/(app)/actions";
 import { Button } from "./ui";
 
-const KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "";
+/** Öffentlicher Push-Schlüssel des Servers (wird beim ersten Prüfen geladen). */
+let KEY = "";
 
 function keyBytes(base64: string) {
   const pad = "=".repeat((4 - (base64.length % 4)) % 4);
@@ -31,6 +32,7 @@ function usePush() {
 
   const refresh = useCallback(async () => {
     if (isInAppBrowser()) return setState("inapp");
+    if (!KEY) KEY = (await getPushPublicKey()) ?? "";
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !KEY) {
       // Auf dem iPhone gibt es Push nur in der installierten App (Home-Bildschirm).
       setState(typeof navigator !== "undefined" && isIos() && !isStandalone() ? "ios-install" : "unsupported");

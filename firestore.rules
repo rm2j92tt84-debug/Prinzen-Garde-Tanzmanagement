@@ -1,0 +1,10 @@
+rules_version = '2';
+// Kein Browser darf direkt auf die Datenbank zugreifen.
+// Alle Zugriffe laufen über den Server der App (Admin-SDK), der die Berechtigungen selbst prüft.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

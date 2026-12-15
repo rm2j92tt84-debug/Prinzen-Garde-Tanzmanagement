@@ -1,8 +1,7 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { and, eq, gt } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db, type Role } from "@/db";
 
 const COOKIE = "tm_session";
 const SESSION_DAYS = 30;
@@ -10,7 +9,7 @@ const SESSION_DAYS = 30;
 import { sha256, newToken } from "@/lib/password";
 export { sha256, newToken, hashPassword, verifyPassword } from "@/lib/password";
 
-export type Role = "admin" | "vorstand" | "dancer";
+export type { Role } from "@/db";
 export type CurrentUser = {
   id: string;
   email: string | null;
@@ -26,7 +25,7 @@ export const ROLE_LABEL: Record<Role, string> = { admin: "Admin", vorstand: "Vor
 export async function createSession(userId: string) {
   const token = newToken();
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400_000);
-  await db.insert(schema.authSessions).values({ id: sha256(token), userId, expiresAt });
+  await db.set("authSessions", { id: sha256(token), userId, expiresAt });
   (await cookies()).set(COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -39,28 +38,18 @@ export async function createSession(userId: string) {
 export async function destroySession() {
   const store = await cookies();
   const token = store.get(COOKIE)?.value;
-  if (token) await db.delete(schema.authSessions).where(eq(schema.authSessions.id, sha256(token)));
+  if (token) await db.delete("authSessions", sha256(token));
   store.delete(COOKIE);
 }
 
 export async function getCurrentUser(): Promise<CurrentUser | null> {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
-  const [row] = await db
-    .select({
-      id: schema.users.id,
-      email: schema.users.email,
-      phone: schema.users.phone,
-      name: schema.users.name,
-      role: schema.users.role,
-      dancerId: schema.users.dancerId,
-      privacyVersion: schema.users.privacyVersion,
-    })
-    .from(schema.authSessions)
-    .innerJoin(schema.users, eq(schema.users.id, schema.authSessions.userId))
-    .where(and(eq(schema.authSessions.id, sha256(token)), gt(schema.authSessions.expiresAt, new Date())))
-    .limit(1);
-  return row ?? null;
+  const session = await db.get("authSessions", sha256(token));
+  if (!session || session.expiresAt <= new Date()) return null;
+  const u = await db.get("users", session.userId);
+  if (!u) return null;
+  return { id: u.id, email: u.email, phone: u.phone, name: u.name, role: u.role, dancerId: u.dancerId, privacyVersion: u.privacyVersion ?? 0 };
 }
 
 export async function requireUser() {
@@ -85,6 +74,6 @@ export async function requireStaff() {
 
 /** Konto zurücksetzen: Passwort löschen und alle Sitzungen beenden – danach meldet sich die Person neu über den Gruppenlink an. */
 export async function resetAccount(userId: string) {
-  await db.update(schema.users).set({ passwordHash: null }).where(eq(schema.users.id, userId));
-  await db.delete(schema.authSessions).where(eq(schema.authSessions.userId, userId));
+  await db.update("users", userId, { passwordHash: null });
+  await db.deleteWhere("authSessions", { userId });
 }

@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
-import { desc, eq } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db } from "@/db";
 import { requireAdmin } from "@/lib/auth";
 import { formatDate, getDances } from "@/lib/days";
 import { Flash } from "@/components/flash";
@@ -23,26 +22,13 @@ export default async function DancerPage({
   await requireAdmin();
   const { id } = await params;
   const sp = await searchParams;
-  const [dancer] = await db.select().from(schema.dancers).where(eq(schema.dancers.id, id));
+  const dancer = await db.get("dancers", id);
   if (!dancer) notFound();
   const [elig, dances, [account], history, settings] = await Promise.all([
-    db.select().from(schema.dancerDances).where(eq(schema.dancerDances.dancerId, id)),
+    db.find("dancerDances", { dancerId: id }),
     getDances(),
-    db.select().from(schema.users).where(eq(schema.users.dancerId, id)),
-    db
-      .select({
-        date: schema.paradeDays.date,
-        dayId: schema.paradeDays.id,
-        dance: schema.dances.name,
-        danceKey: schema.dances.key,
-        position: schema.assignments.position,
-      })
-      .from(schema.assignments)
-      .innerJoin(schema.parades, eq(schema.parades.id, schema.assignments.paradeId))
-      .innerJoin(schema.paradeDays, eq(schema.paradeDays.id, schema.parades.dayId))
-      .innerJoin(schema.dances, eq(schema.dances.id, schema.assignments.danceId))
-      .where(eq(schema.assignments.dancerId, id))
-      .orderBy(desc(schema.paradeDays.date), schema.dances.sortOrder),
+    db.find("users", { dancerId: id }),
+    dancerHistory(id),
     getSettings(),
   ]);
 
@@ -124,4 +110,17 @@ export default async function DancerPage({
       </div>
     </>
   );
+}
+
+/** Bisherige Einsätze eines Tänzers, neueste zuerst. */
+async function dancerHistory(dancerId: string) {
+  const [ass, dances] = await Promise.all([db.find("assignments", { dancerId }), getDances()]);
+  const days = new Map((await db.getMany("paradeDays", ass.map((a) => a.paradeId))).map((d) => [d.id, d]));
+  return ass
+    .filter((a) => days.has(a.paradeId))
+    .map((a) => {
+      const dance = dances.find((d) => d.id === a.danceId);
+      return { date: days.get(a.paradeId)!.date, dayId: a.paradeId, dance: dance?.name ?? "", danceKey: dance?.key ?? "", position: a.position, sort: dance?.sortOrder ?? 0 };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date) || a.sort - b.sort);
 }

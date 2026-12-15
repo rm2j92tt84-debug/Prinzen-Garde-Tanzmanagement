@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { db } from "@/db";
 import { AuthShell } from "@/components/auth-shell";
 import { Button, Field, inputClass, Notice } from "@/components/ui";
 import { login } from "./actions";
@@ -7,6 +8,8 @@ import { LegalLinks } from "@/components/legal-shell";
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ fehler?: string; ok?: string; abgelehnt?: string; widerrufen?: string; geloescht?: string }> }) {
   if (await getCurrentUser()) redirect("/");
+  // Neue, leere Installation (z. B. direkt nach dem Umzug auf Firebase): zur Einrichtung
+  if (!(await db.find("users", { role: "admin" })).some((u) => u.passwordHash)) redirect("/einrichtung");
   const sp = await searchParams;
   return (
     <AuthShell title="Prinzen-Garde Köln" subtitle="Tanzmanagement">

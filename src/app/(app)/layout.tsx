@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
+import { maintenance } from "@/lib/maintenance";
 import { requireUser } from "@/lib/auth";
 import { PRIVACY_VERSION } from "@/lib/legal";
 import { LegalLinks } from "@/components/legal-shell";
@@ -11,6 +13,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const user = await requireUser();
   // Ohne Zustimmung zu den aktuellen Datenschutzhinweisen geht es nicht weiter.
   if (user.privacyVersion < PRIVACY_VERSION) redirect("/zustimmung");
+  // Grunddaten & Löschfristen – läuft nach der Antwort, höchstens alle 12 Stunden
+  after(maintenance);
   return (
     <div className="min-h-dvh">
       <header className="sticky top-0 z-20 bg-garde-700 shadow-md">

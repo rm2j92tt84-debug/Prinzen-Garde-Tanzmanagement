@@ -77,8 +77,11 @@ export function PrivacyText({ legal }: { legal: Legal }) {
         <li><b>Vorstand/Korpsstab:</b> Einteilungen, Tänzerübersicht und Statistik – ohne Handynummern, ohne Änderungsrechte.</li>
         <li><b>Tänzer:</b> Namen in den veröffentlichten Aufstellungen und in der Tanzstatistik.</li>
         <li>
-          <b>Auftragsverarbeiter:</b> Render Services, Inc. (Hosting). Server und Datenbank stehen in <b>Frankfurt am Main (EU)</b>. Grundlage ist ein Vertrag
-          zur Auftragsverarbeitung nach Art. 28 DSGVO; da das Unternehmen in den USA sitzt, gelten zusätzlich die EU-Standardvertragsklauseln (Art. 46 DSGVO).
+          <b>Auftragsverarbeiter:</b> Google Ireland Limited (Google Firebase: App Hosting und Cloud Firestore). Die Datenbank steht in
+          <b> Frankfurt am Main</b>, der App-Server in den <b>Niederlanden</b> (beides EU). Grundlage sind die Datenverarbeitungsbedingungen von
+          Google/Firebase als Vertrag zur Auftragsverarbeitung nach Art. 28 DSGVO; für einen möglichen Zugriff durch die Muttergesellschaft in den USA
+          gelten das EU-US Data Privacy Framework (Art. 45 DSGVO) und die EU-Standardvertragsklauseln (Art. 46 DSGVO). Google erhält keine Daten zu
+          Werbe- oder Analysezwecken; Google Analytics wird nicht eingesetzt.
         </li>
         <li>
           <b>Push-Dienste</b> der Gerätehersteller (Apple, Google, Mozilla) stellen Benachrichtigungen zu. Der Inhalt ist Ende-zu-Ende verschlüsselt

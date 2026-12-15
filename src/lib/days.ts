@@ -1,6 +1,5 @@
 import "server-only";
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db, type Batch, type Parade, type ParadeDay } from "@/db";
 import { allocateDay, type AllocShortage } from "@/lib/allocation/engine";
 import { FORMATIONS, activeVariant, effectiveGroup, positionOf } from "@/lib/formations";
 import type { Snapshot } from "@/lib/published";
@@ -9,55 +8,42 @@ import { audit } from "@/lib/audit";
 import { sendPush } from "@/lib/push";
 
 export async function getDances() {
-  return db.select().from(schema.dances).orderBy(asc(schema.dances.sortOrder));
+  return (await db.find("dances", {})).sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
 /**
  * In der App gibt es nur Aufzugstage. Intern hängt die Einteilung an genau einem
- * (unsichtbaren) Aufzug je Tag – so bleibt das Datenmodell für später erweiterbar.
+ * (unsichtbaren) Aufzug je Tag, dessen ID die ID des Tages ist.
  */
-export async function ensureDayParade(dayId: string) {
-  const [existing] = await db.select().from(schema.parades).where(eq(schema.parades.dayId, dayId)).limit(1);
+export async function ensureDayParade(dayId: string): Promise<Parade> {
+  const existing = await db.get("parades", dayId);
   if (existing) return existing;
-  const [p] = await db.insert(schema.parades).values({ dayId, startTime: "00:00", name: "Aufzugstag" }).returning();
-  return p;
+  return db.set("parades", { id: dayId, dayId, startTime: "00:00", name: "Aufzugstag", location: null });
 }
 
 export async function loadDay(dayId: string) {
-  const [day] = await db.select().from(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
+  const day = await db.get("paradeDays", dayId);
   if (!day) return null;
-  await ensureDayParade(dayId);
-  const parades = await db
-    .select()
-    .from(schema.parades)
-    .where(eq(schema.parades.dayId, dayId))
-    .orderBy(asc(schema.parades.startTime), asc(schema.parades.name));
-  const paradeIds = parades.map((p) => p.id);
+  const parade = await ensureDayParade(dayId);
   const [slots, absences, assignments, attendance] = await Promise.all([
-    paradeIds.length
-      ? db.select().from(schema.paradeSlots).where(inArray(schema.paradeSlots.paradeId, paradeIds))
-      : [],
-    paradeIds.length
-      ? db.select().from(schema.paradeAbsences).where(inArray(schema.paradeAbsences.paradeId, paradeIds))
-      : [],
-    paradeIds.length
-      ? db.select().from(schema.assignments).where(inArray(schema.assignments.paradeId, paradeIds))
-      : [],
-    db.select().from(schema.dayAttendance).where(eq(schema.dayAttendance.dayId, dayId)),
+    db.find("paradeSlots", { paradeId: parade.id }),
+    db.find("paradeAbsences", { paradeId: parade.id }),
+    db.find("assignments", { paradeId: parade.id }),
+    db.find("dayAttendance", { dayId }),
   ]);
   const present = new Set(attendance.map((a) => a.dancerId));
+  const absent = new Set(absences.map((a) => a.dancerId));
   return {
     day,
-    parades: parades.map((p) => {
-      const absent = new Set(absences.filter((a) => a.paradeId === p.id).map((a) => a.dancerId));
-      return {
-        ...p,
-        slots: slots.filter((s) => s.paradeId === p.id),
+    parades: [
+      {
+        ...parade,
+        slots,
         absent,
         present: [...present].filter((id) => !absent.has(id)),
-        assignments: assignments.filter((a) => a.paradeId === p.id),
-      };
-    }),
+        assignments,
+      },
+    ],
     attendance: present,
   };
 }
@@ -66,43 +52,22 @@ export type LoadedDay = NonNullable<Awaited<ReturnType<typeof loadDay>>>;
 
 /** Einsätze und Anwesenheitstage je Tänzer in der Session – ohne den angegebenen Tag. */
 export async function seasonStats(seasonId: string, excludeDayId: string) {
-  const counts = await db
-    .select({ dancerId: schema.assignments.dancerId, n: sql<number>`count(*)::int` })
-    .from(schema.assignments)
-    .innerJoin(schema.parades, eq(schema.parades.id, schema.assignments.paradeId))
-    .innerJoin(schema.paradeDays, eq(schema.paradeDays.id, schema.parades.dayId))
-    .where(
-      and(
-        eq(schema.paradeDays.seasonId, seasonId),
-        ne(schema.paradeDays.id, excludeDayId),
-        ne(schema.paradeDays.status, "draft"),
-      ),
-    )
-    .groupBy(schema.assignments.dancerId);
-  const days = await db
-    .select({ dancerId: schema.dayAttendance.dancerId, n: sql<number>`count(*)::int` })
-    .from(schema.dayAttendance)
-    .innerJoin(schema.paradeDays, eq(schema.paradeDays.id, schema.dayAttendance.dayId))
-    .where(
-      and(
-        eq(schema.paradeDays.seasonId, seasonId),
-        ne(schema.paradeDays.id, excludeDayId),
-        ne(schema.paradeDays.status, "draft"),
-      ),
-    )
-    .groupBy(schema.dayAttendance.dancerId);
-  return {
-    assignments: new Map(counts.map((c) => [c.dancerId, c.n])),
-    daysPresent: new Map(days.map((c) => [c.dancerId, c.n])),
+  const days = (await db.find("paradeDays", { seasonId })).filter((d) => d.id !== excludeDayId && d.status !== "draft");
+  const ids = days.map((d) => d.id);
+  const [ass, att] = await Promise.all([db.find("assignments", { paradeId: { in: ids } }), db.find("dayAttendance", { dayId: { in: ids } })]);
+  const count = (rows: { dancerId: string }[]) => {
+    const m = new Map<string, number>();
+    rows.forEach((r) => m.set(r.dancerId, (m.get(r.dancerId) ?? 0) + 1));
+    return m;
   };
+  return { assignments: count(ass), daysPresent: count(att) };
 }
 
 export type RunResult = { shortages: AllocShortage[]; warnings: string[]; seed: number; kept: number };
 
 /**
  * Führt die automatische Einteilung für den ganzen Tag aus und speichert sie.
- * Es wird immer komplett neu eingeteilt: manuelle Änderungen gelten nur bis zur nächsten Auslosung
- * und können dabei wieder ausgetauscht werden.
+ * Ohne `keep` wird komplett neu eingeteilt; mit `keep` bleibt die bisherige Einteilung möglichst erhalten.
  */
 export async function runAllocation(dayId: string, userId: string, opts: { keep?: boolean } = {}): Promise<RunResult> {
   const loaded = await loadDay(dayId);
@@ -113,13 +78,11 @@ export async function runAllocation(dayId: string, userId: string, opts: { keep?
   const dances = await getDances();
 
   const presentIds = [...loaded.attendance];
-  const dancerRows = presentIds.length
-    ? await db.select().from(schema.dancers).where(inArray(schema.dancers.id, presentIds))
-    : [];
-  const elig = presentIds.length
-    ? await db.select().from(schema.dancerDances).where(inArray(schema.dancerDances.dancerId, presentIds))
-    : [];
-  const conflicts = await db.select().from(schema.danceConflicts);
+  const [dancerRows, elig, conflicts] = await Promise.all([
+    db.getMany("dancers", presentIds),
+    db.find("dancerDances", { dancerId: { in: presentIds } }),
+    db.find("danceConflicts", {}),
+  ]);
   const active = dancerRows.filter((d) => d.active);
 
   const res = allocateDay({
@@ -144,22 +107,20 @@ export async function runAllocation(dayId: string, userId: string, opts: { keep?
     defaultMaxPerDay: settings.maxDancesPerDay,
   });
 
-  await db.transaction(async (tx) => {
-    await tx.delete(schema.assignments).where(eq(schema.assignments.paradeId, parade.id));
-    if (res.assignments.length)
-      await tx.insert(schema.assignments).values(
-        res.assignments.map((a) => ({
-          paradeId: parade.id,
-          danceId: a.danceId,
-          dancerId: a.dancerId,
-          position: a.position,
-          locked: !!a.locked,
-          source: a.locked ? ("manual" as const) : ("auto" as const),
-        })),
-      );
-    await markChanged(dayId, tx);
-    await audit(userId, "auslosung", "parade_day", dayId, { seed: res.seed }, tx);
-  });
+  const b = db.batch();
+  parade.assignments.forEach((a) => b.delete("assignments", a.id));
+  for (const a of res.assignments)
+    b.insert("assignments", {
+      paradeId: parade.id,
+      danceId: a.danceId,
+      dancerId: a.dancerId,
+      position: a.position ?? null,
+      locked: !!a.locked,
+      source: a.locked ? "manual" : "auto",
+    });
+  markChanged(loaded.day, b);
+  await b.commit();
+  await audit(userId, "auslosung", "parade_day", dayId, { seed: res.seed });
 
   return {
     shortages: res.shortages,
@@ -170,11 +131,59 @@ export async function runAllocation(dayId: string, userId: string, opts: { keep?
 }
 
 /** Nach einer Änderung an einem veröffentlichten Tag: Status auf "geändert". */
-export async function markChanged(dayId: string, tx: Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db = db) {
-  await tx
-    .update(schema.paradeDays)
-    .set({ status: sql`case when ${schema.paradeDays.status} = 'draft' then 'draft' else 'changed' end` })
-    .where(eq(schema.paradeDays.id, dayId));
+export function markChanged(day: ParadeDay, b: Batch) {
+  if (day.status !== "draft") b.update("paradeDays", day.id, { status: "changed" });
+}
+
+/** Löscht einen Aufzugstag mit allem, was daran hängt. */
+export async function deleteDayCascade(dayId: string) {
+  const b = db.batch();
+  const [att, ass, slots, abs, pubs, notes, reports] = await Promise.all([
+    db.find("dayAttendance", { dayId }),
+    db.find("assignments", { paradeId: dayId }),
+    db.find("paradeSlots", { paradeId: dayId }),
+    db.find("paradeAbsences", { paradeId: dayId }),
+    db.find("publications", { dayId }),
+    db.find("notifications", { dayId }),
+    db.find("absenceReports", { dayId }),
+  ]);
+  att.forEach((r) => b.delete("dayAttendance", r.id));
+  ass.forEach((r) => b.delete("assignments", r.id));
+  slots.forEach((r) => b.delete("paradeSlots", r.id));
+  abs.forEach((r) => b.delete("paradeAbsences", r.id));
+  pubs.forEach((r) => b.delete("publications", r.id));
+  notes.forEach((r) => b.delete("notifications", r.id));
+  reports.forEach((r) => b.delete("absenceReports", r.id));
+  b.delete("parades", dayId);
+  b.delete("paradeDays", dayId);
+  await b.commit();
+}
+
+/** Löscht einen Tänzer mit allem, was daran hängt (Konten werden vorher gesondert behandelt). */
+export async function deleteDancerCascade(dancerId: string) {
+  const b = db.batch();
+  const [elig, att, ass, abs, notes, reports] = await Promise.all([
+    db.find("dancerDances", { dancerId }),
+    db.find("dayAttendance", { dancerId }),
+    db.find("assignments", { dancerId }),
+    db.find("paradeAbsences", { dancerId }),
+    db.find("notifications", { dancerId }),
+    db.find("absenceReports", { dancerId }),
+  ]);
+  elig.forEach((r) => b.delete("dancerDances", r.id));
+  att.forEach((r) => b.delete("dayAttendance", r.id));
+  ass.forEach((r) => b.delete("assignments", r.id));
+  abs.forEach((r) => b.delete("paradeAbsences", r.id));
+  notes.forEach((r) => b.delete("notifications", r.id));
+  reports.forEach((r) => b.delete("absenceReports", r.id));
+  b.delete("dancers", dancerId);
+  await b.commit();
+}
+
+/** Letzte Veröffentlichung eines Tages (oder null). */
+export async function latestPublication(dayId: string) {
+  const pubs = await db.find("publications", { dayId });
+  return pubs.sort((a, b) => b.version - a.version)[0] ?? null;
 }
 
 /** Offene Plätze je Tanz: Besetzung, die zu den eingeteilten Positionen gehört, aber nicht voll ist. */
@@ -239,12 +248,7 @@ export async function publishDay(dayId: string, userId: string, allowShortages: 
   const danceNames = new Map(dances.map((d) => [d.id, d]));
   const snapshot = buildSnapshot(loaded);
 
-  const [prev] = await db
-    .select()
-    .from(schema.publications)
-    .where(eq(schema.publications.dayId, dayId))
-    .orderBy(sql`${schema.publications.version} desc`)
-    .limit(1);
+  const prev = await latestPublication(dayId);
   const prevSnap = prev?.snapshot as Snapshot | undefined;
 
   // Betroffen: alle, deren persönliche Einteilung sich gegenüber der letzten Version geändert hat.
@@ -273,36 +277,24 @@ export async function publishDay(dayId: string, userId: string, allowShortages: 
     });
   }
 
-  let inserted: (typeof schema.notifications.$inferSelect)[] = [];
-  await db.transaction(async (tx) => {
-    await tx.insert(schema.publications).values({
-      dayId,
-      version: (prev?.version ?? 0) + 1,
-      snapshot,
-      createdBy: userId,
-    });
-    await tx
-      .update(schema.paradeDays)
-      .set({ status: "published", publishedAt: new Date() })
-      .where(eq(schema.paradeDays.id, dayId));
-    if (notes.length)
-      inserted = await tx.insert(schema.notifications).values(notes.map((n) => ({ ...n, dayId }))).returning();
-    await audit(userId, "veroeffentlicht", "parade_day", dayId, { version: (prev?.version ?? 0) + 1, benachrichtigt: notes.length }, tx);
-  });
+  const version = (prev?.version ?? 0) + 1;
+  const b = db.batch();
+  b.insert("publications", { dayId, version, snapshot, createdBy: userId, createdAt: new Date() });
+  b.update("paradeDays", dayId, { status: "published", publishedAt: new Date() });
+  const inserted = notes.map((n) =>
+    b.insert("notifications", { ...n, dayId, readAt: null, pushedAt: null, createdAt: new Date() }),
+  );
+  await b.commit();
+  await audit(userId, "veroeffentlicht", "parade_day", dayId, { version, benachrichtigt: notes.length });
   const push = await sendPush(
     inserted.map((n) => ({ notificationId: n.id, dancerId: n.dancerId, title: n.title, body: n.body, url: `/einteilung?tag=${dayId}` })),
   );
-  return { ok: true as const, notified: notes.length, pushed: push.reached, version: (prev?.version ?? 0) + 1 };
+  return { ok: true as const, notified: notes.length, pushed: push.reached, version };
 }
 
 /** Alle Tänzer, die in der zuletzt veröffentlichten Einteilung eines Tages stehen. */
 export async function publishedDancerIds(dayId: string) {
-  const [pub] = await db
-    .select({ snapshot: schema.publications.snapshot })
-    .from(schema.publications)
-    .where(eq(schema.publications.dayId, dayId))
-    .orderBy(sql`${schema.publications.version} desc`)
-    .limit(1);
+  const pub = await latestPublication(dayId);
   const ids = new Set<string>();
   (pub?.snapshot as Snapshot | undefined)?.parades.forEach((p) => p.assignments.forEach((a) => ids.add(a.dancerId)));
   return [...ids];
@@ -311,7 +303,9 @@ export async function publishedDancerIds(dayId: string) {
 /** Benachrichtigt die veröffentlicht eingeteilten Tänzer (z. B. Tag abgesagt oder verschoben). */
 export async function notifyDancers(dancerIds: string[], title: string, body: string, dayId: string | null, url = "/einteilung") {
   if (!dancerIds.length) return 0;
-  const inserted = await db.insert(schema.notifications).values(dancerIds.map((dancerId) => ({ dancerId, dayId, title, body }))).returning();
+  const b = db.batch();
+  const inserted = dancerIds.map((dancerId) => b.insert("notifications", { dancerId, dayId, title, body, readAt: null, pushedAt: null, createdAt: new Date() }));
+  await b.commit();
   const push = await sendPush(inserted.map((n) => ({ notificationId: n.id, dancerId: n.dancerId, title, body, url })));
   return push.reached;
 }

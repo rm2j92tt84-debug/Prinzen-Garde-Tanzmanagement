@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db } from "@/db";
 import { destroySession, requireUser } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { PRIVACY_VERSION } from "@/lib/legal";
@@ -21,7 +20,7 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
     "use server";
     const me = await requireUser();
     if (f.get("ok") === null) redirect("/zustimmung?fehler=1");
-    await db.update(schema.users).set({ privacyVersion: PRIVACY_VERSION, privacyAcceptedAt: new Date() }).where(eq(schema.users.id, me.id));
+    await db.update("users", me.id, { privacyVersion: PRIVACY_VERSION, privacyAcceptedAt: new Date() });
     await audit(me.id, "datenschutz_zugestimmt", "user", me.id, { fassung: PRIVACY_VERSION });
     redirect("/einteilung");
   }

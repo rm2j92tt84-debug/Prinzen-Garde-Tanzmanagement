@@ -1,8 +1,7 @@
 import Link from "next/link";
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { formatDate, getDances, loadDay } from "@/lib/days";
+import { formatDate, getDances, latestPublication, loadDay } from "@/lib/days";
 import type { Snapshot } from "@/lib/published";
 import { Flash } from "@/components/flash";
 import { DaySwitcher } from "@/components/day-switcher";
@@ -28,7 +27,7 @@ export default async function AssignmentPage({
   const user = await requireUser();
   const isAdmin = user.role === "admin";
   const sp = await searchParams;
-  const [days, dances] = await Promise.all([db.select().from(schema.paradeDays).orderBy(asc(schema.paradeDays.date)), getDances()]);
+  const [days, dances] = await Promise.all([db.find("paradeDays", {}).then((r) => r.sort((a, b) => a.date.localeCompare(b.date))), getDances()]);
 
   if (!days.length)
     return (
@@ -53,7 +52,7 @@ export default async function AssignmentPage({
   // Admin sieht den aktuellen Arbeitsstand, alle anderen den zuletzt veröffentlichten.
   let all: Member[] | null = null;
   let allDances: { danceId: number; dancerId: string; position: string | null }[] = [];
-  const [pub] = await db.select().from(schema.publications).where(eq(schema.publications.dayId, day.id)).orderBy(desc(schema.publications.version)).limit(1);
+  const pub = await latestPublication(day.id);
   const published = pub?.snapshot as Snapshot | undefined;
   // Ungespeicherte Änderungen = Unterschied zwischen Arbeitsstand und letzter Veröffentlichung
   const keyOf = (a: { danceId: number; dancerId: string; position?: string | null }) => `${a.danceId}|${a.position}|${a.dancerId}`;
@@ -75,14 +74,12 @@ export default async function AssignmentPage({
   /* ---------- Abmeldungen („Ich bin verhindert“) ---------- */
   const upcoming = day.date >= today;
   const openAbsences = isAdmin
-    ? await db.select().from(schema.absenceReports).where(and(eq(schema.absenceReports.dayId, day.id), isNull(schema.absenceReports.handledAt)))
+    ? await db.find("absenceReports", { dayId: day.id, handledAt: null })
     : [];
-  const [myAbsence] = user.dancerId
-    ? await db.select().from(schema.absenceReports).where(and(eq(schema.absenceReports.dayId, day.id), eq(schema.absenceReports.dancerId, user.dancerId)))
-    : [];
+  const myAbsence = user.dancerId ? await db.get("absenceReports", `${day.id}_${user.dancerId}`) : null;
 
   const ids = [...new Set([...loaded.attendance, ...allDances.map((m) => m.dancerId), ...openAbsences.map((a) => a.dancerId)])];
-  const people = ids.length ? await db.select().from(schema.dancers).where(inArray(schema.dancers.id, ids)) : [];
+  const people = await db.getMany("dancers", ids);
   const person = new Map(people.map((p) => [p.id, p]));
   const groupOf = (id: string) => {
     const d = person.get(id);
@@ -110,7 +107,7 @@ export default async function AssignmentPage({
   /* ---------- Admin: Warum ist der Tanz nicht größer? ---------- */
   let why: { nextSize: number; missing: string[] } | null = null;
   if (isAdmin && formation && parade.present.length && (variant?.size ?? 0) < formation.variants[0].size) {
-    const eligAll = await db.select().from(schema.dancerDances).where(inArray(schema.dancerDances.dancerId, parade.present));
+    const eligAll = await db.find("dancerDances", { dancerId: { in: parade.present } });
     const present = parade.present
       .map((id) => person.get(id))
       .filter((d) => d?.active)
@@ -123,7 +120,7 @@ export default async function AssignmentPage({
   let editor: React.ReactNode = null;
   if (selected && all) {
     const allowed = positionRules[dance.key]?.[selected.role] ?? [];
-    const elig = ids.length ? await db.select().from(schema.dancerDances).where(inArray(schema.dancerDances.dancerId, ids)) : [];
+    const elig = await db.find("dancerDances", { dancerId: { in: ids } });
     const current = all.find((m) => m.position === selected.key);
     const needLead = needsErfahren(dance.key, activeVariant(formation, new Set([...filledKeys, selected.key])), selected.key, special);
     const load = (id: string) => parade.assignments.filter((a) => a.dancerId === id).length;

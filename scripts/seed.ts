@@ -1,12 +1,12 @@
 /**
  * DEMODATEN – erzeugt eine Beispiel-Session mit erfundenen Tänzern.
- * Alle Datensätze sind mit is_demo = true gekennzeichnet.
+ * Alle Datensätze sind mit isDemo = true gekennzeichnet.
  *
- *   npm run db:seed          (löscht vorher ALLE Daten!)
+ *   npm run db:seed          (nur gegen den lokalen Firestore-Emulator; löscht vorher ALLE Daten!)
  */
 import "dotenv/config";
-import { db, schema } from "../src/db";
-import { sql } from "drizzle-orm";
+import { db, key } from "../src/db";
+import { newUser } from "../src/lib/users";
 import { hashPassword } from "../src/lib/password";
 import { DANCES } from "../src/db/base-data";
 import { ensureDayParade, runAllocation, publishDay } from "../src/lib/days";
@@ -31,42 +31,36 @@ for (const [korps, count, ts] of PLAN)
     DANCERS.push([FIRST[n], LAST[n], korps, i < ts, korps === "reservekorps" && i === 0 ? "fk_goldhelm" : null]);
 
 async function main() {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("Demodaten nur im lokalen Emulator (FIRESTORE_EMULATOR_HOST fehlt) – die echte Datenbank wird nie überschrieben.");
   console.log("Lösche bestehende Daten …");
-  await db.execute(sql`truncate table
-    audit_log, notifications, publications, assignments, parade_slots, parade_absences,
-    day_attendance, parades, parade_days, dancer_dances, dance_conflicts, auth_sessions,
-    users, dancers, dances, seasons, app_settings restart identity cascade`);
+  await db.wipe();
 
-  const dances = await db.insert(schema.dances).values(DANCES).returning();
+  const dances = DANCES.map((d, i) => ({ id: i + 1, ...d }));
+  for (const d of dances) await db.set("dances", d);
   const danceId = (k: string) => dances.find((d) => d.key === k)!.id;
 
-  const [season] = await db
-    .insert(schema.seasons)
-    .values({ name: "Session 2026/27 (Demo)", startsOn: "2026-11-11", endsOn: "2027-02-10", isActive: true })
-    .returning();
+  const season = await db.insert("seasons", { name: "Session 2026/27 (Demo)", startsOn: "2026-11-11", endsOn: "2027-02-10", isActive: true });
 
   const pw = await hashPassword("demo1234");
-  const [admin] = await db
-    .insert(schema.users)
-    .values({ phone: "+491700000000", name: "Demo-Admin", passwordHash: pw, role: "admin" })
-    .returning();
-  await db.insert(schema.users).values({ phone: "+491709999999", name: "Demo-Vorstand", passwordHash: pw, role: "vorstand" });
-  await db.insert(schema.appSettings).values({ key: "joinToken", value: "demo-gruppenlink" });
+  const admin = await db.insert("users", newUser({ phone: "+491700000000", name: "Demo-Admin", passwordHash: pw, role: "admin" }));
+  await db.insert("users", newUser({ phone: "+491709999999", name: "Demo-Vorstand", passwordHash: pw, role: "vorstand" }));
+  await db.set("appSettings", { id: "joinToken", value: "demo-gruppenlink" });
 
   const dancers = [];
   const rules = defaultRules();
   let n2 = 0;
-    for (const [first, last, korps, tiefschritt, dancesAs] of DANCERS) {
-    const [d] = await db
-      .insert(schema.dancers)
-      .values({ firstName: first, lastName: last, korps, dancesAs, tiefschritt, erfahren: n2++ % 2 === 0, isDemo: true })
-      .returning();
-    const el = dancesForGroup(effectiveGroup(korps, dancesAs), rules);
-    if (el.length) await db.insert(schema.dancerDances).values(el.map((k) => ({ dancerId: d.id, danceId: danceId(k) })));
+  for (const [first, last, korps, tiefschritt, dancesAs] of DANCERS) {
+    const d = await db.insert("dancers", {
+      firstName: first, lastName: last, korps, dancesAs, tiefschritt, erfahren: n2++ % 2 === 0, isDemo: true,
+      role: null, restrictions: null, maxDancesPerParade: null, photoUrl: null, active: true, createdAt: new Date(),
+    });
+    const b = db.batch();
+    dancesForGroup(effectiveGroup(korps, dancesAs), rules).forEach((k) => b.set("dancerDances", { id: key(d.id, danceId(k)), dancerId: d.id, danceId: danceId(k) }));
+    await b.commit();
     // Handynummern 0170 0000001 …; die letzten drei haben sich noch nicht angemeldet (Gruppenlink testen).
     const nr = dancers.length + 1;
     const phone = `+4917000000${String(nr).padStart(2, "0")}`;
-    await db.insert(schema.users).values({ phone, passwordHash: nr > DANCERS.length - 3 ? null : pw, role: "dancer", dancerId: d.id });
+    await db.insert("users", newUser({ phone, passwordHash: nr > DANCERS.length - 3 ? null : pw, role: "dancer", dancerId: d.id }));
     dancers.push(d);
   }
 
@@ -79,15 +73,13 @@ async function main() {
   ];
 
   for (const d of days) {
-    const [day] = await db
-      .insert(schema.paradeDays)
-      .values({ seasonId: season.id, date: d.date, title: d.title, isDemo: true })
-      .returning();
+    const day = await db.insert("paradeDays", { seasonId: season.id, date: d.date, title: d.title, isDemo: true, status: "draft", attendanceConfirmedAt: null, publishedAt: null });
     await ensureDayParade(day.id);
     if (d.publish) {
-      const present = dancers.filter((_, i) => !d.absent.includes(i));
-      await db.insert(schema.dayAttendance).values(present.map((x) => ({ dayId: day.id, dancerId: x.id })));
-      await db.update(schema.paradeDays).set({ attendanceConfirmedAt: new Date() }).where(sql`id = ${day.id}`);
+      const b = db.batch();
+      dancers.filter((_, i) => !d.absent.includes(i)).forEach((x) => b.set("dayAttendance", { id: key(day.id, x.id), dayId: day.id, dancerId: x.id }));
+      b.update("paradeDays", day.id, { attendanceConfirmedAt: new Date() });
+      await b.commit();
       await runAllocation(day.id, admin.id);
       await publishDay(day.id, admin.id, true);
     }

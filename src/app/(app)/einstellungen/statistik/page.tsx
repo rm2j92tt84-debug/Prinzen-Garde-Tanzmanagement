@@ -1,6 +1,5 @@
 import Link from "next/link";
-import { and, asc, eq, ne, sql } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db, byName } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { getDances } from "@/lib/days";
 import { Card, CardHeader, PageHeader, cn } from "@/components/ui";
@@ -9,39 +8,32 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
   const user = await requireUser();
   const isAdmin = user.role === "admin";
   const sp = await searchParams;
-  const seasons = await db.select().from(schema.seasons).orderBy(asc(schema.seasons.startsOn));
+  const seasons = (await db.find("seasons", {})).sort((a, b) => a.startsOn.localeCompare(b.startsOn));
   const season = seasons.find((s) => s.id === sp.session) ?? seasons.find((s) => s.isActive) ?? seasons.at(-1);
   if (!season) return <PageHeader back={{ href: "/einstellungen", label: "Einstellungen" }} title="Tanzstatistik" subtitle="Noch keine Daten." />;
   const dances = await getDances();
 
   // Gezählt werden nur veröffentlichte Tage (Entwürfe verfälschen sonst die Statistik).
-  const counted = and(eq(schema.paradeDays.seasonId, season.id), ne(schema.paradeDays.status, "draft"));
-  const [perDance, daysPresent, paradesPresent, dancers, [{ days }]] = await Promise.all([
-    db
-      .select({ dancerId: schema.assignments.dancerId, danceId: schema.assignments.danceId, n: sql<number>`count(*)::int` })
-      .from(schema.assignments)
-      .innerJoin(schema.parades, eq(schema.parades.id, schema.assignments.paradeId))
-      .innerJoin(schema.paradeDays, eq(schema.paradeDays.id, schema.parades.dayId))
-      .where(counted)
-      .groupBy(schema.assignments.dancerId, schema.assignments.danceId),
-    db
-      .select({ dancerId: schema.dayAttendance.dancerId, n: sql<number>`count(*)::int` })
-      .from(schema.dayAttendance)
-      .innerJoin(schema.paradeDays, eq(schema.paradeDays.id, schema.dayAttendance.dayId))
-      .where(counted)
-      .groupBy(schema.dayAttendance.dancerId),
-    // Aufzüge, bei denen jemand anwesend war (Tagesanwesenheit minus Abmeldungen je Aufzug)
-    db.execute<{ dancer_id: string; n: number }>(sql`
-      select da.dancer_id, count(*)::int as n
-      from day_attendance da
-      join parade_days d on d.id = da.day_id
-      join parades p on p.day_id = d.id
-      where d.season_id = ${season.id} and d.status <> 'draft'
-        and not exists (select 1 from parade_absences pa where pa.parade_id = p.id and pa.dancer_id = da.dancer_id)
-      group by da.dancer_id`),
-    db.select().from(schema.dancers).orderBy(asc(schema.dancers.lastName)),
-    db.select({ days: sql<number>`count(*)::int` }).from(schema.paradeDays).where(counted),
+  const countedDays = (await db.find("paradeDays", { seasonId: season.id })).filter((d) => d.status !== "draft");
+  const dayIds = countedDays.map((d) => d.id);
+  const [ass, att, absences, dancers] = await Promise.all([
+    db.find("assignments", { paradeId: { in: dayIds } }),
+    db.find("dayAttendance", { dayId: { in: dayIds } }),
+    db.find("paradeAbsences", { paradeId: { in: dayIds } }),
+    db.find("dancers", {}).then((r) => r.sort(byName)),
   ]);
+  const days = countedDays.length;
+  const tally = <T,>(rows: T[], keyOf: (r: T) => string) => {
+    const m = new Map<string, number>();
+    rows.forEach((r) => m.set(keyOf(r), (m.get(keyOf(r)) ?? 0) + 1));
+    return m;
+  };
+  const perDanceMap = tally(ass, (a) => `${a.dancerId}|${a.danceId}`);
+  const perDance = [...perDanceMap].map(([k, n]) => ({ dancerId: k.split("|")[0], danceId: Number(k.split("|")[1]), n }));
+  const daysPresent = [...tally(att, (a) => a.dancerId)].map(([dancerId, n]) => ({ dancerId, n }));
+  // Aufzüge, bei denen jemand anwesend war (Tagesanwesenheit minus Abmeldungen je Aufzug)
+  const absentKeys = new Set(absences.map((a) => `${a.paradeId}|${a.dancerId}`));
+  const paradesPresent = { rows: [...tally(att.filter((a) => !absentKeys.has(`${a.dayId}|${a.dancerId}`)), (a) => a.dancerId)].map(([dancer_id, n]) => ({ dancer_id, n })) };
 
   const rows = dancers
     .map((d) => {

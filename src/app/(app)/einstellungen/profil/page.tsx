@@ -1,5 +1,4 @@
-import { asc, eq } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db, byName } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { getDances } from "@/lib/days";
 import { Flash } from "@/components/flash";
@@ -13,12 +12,12 @@ import { GROUPS, KORPS, effectiveGroup } from "@/lib/formations";
 
 export default async function Profile({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string }> }) {
   const u = await requireUser();
-  const [me] = u.dancerId ? await db.select().from(schema.dancers).where(eq(schema.dancers.id, u.dancerId)) : [];
-  const elig = u.dancerId ? await db.select().from(schema.dancerDances).where(eq(schema.dancerDances.dancerId, u.dancerId)) : [];
+  const me = u.dancerId ? await db.get("dancers", u.dancerId) : null;
+  const elig = u.dancerId ? await db.find("dancerDances", { dancerId: u.dancerId }) : [];
   const dances = await getDances();
   const allDancers =
     u.role === "admin"
-      ? await db.select({ id: schema.dancers.id, firstName: schema.dancers.firstName, lastName: schema.dancers.lastName }).from(schema.dancers).orderBy(asc(schema.dancers.lastName), asc(schema.dancers.firstName))
+      ? (await db.find("dancers", {})).sort(byName).map((d) => ({ id: d.id, firstName: d.firstName, lastName: d.lastName }))
       : [];
   return (
     <>

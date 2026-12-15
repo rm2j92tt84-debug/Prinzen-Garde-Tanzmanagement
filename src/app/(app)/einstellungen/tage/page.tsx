@@ -1,6 +1,5 @@
 import Link from "next/link";
-import { asc } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db } from "@/db";
 import { requireAdmin } from "@/lib/auth";
 import { formatDate } from "@/lib/days";
 import { Flash } from "@/components/flash";
@@ -11,16 +10,7 @@ import { createDay } from "@/app/(app)/actions";
 export default async function DaysPage({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string }> }) {
   await requireAdmin();
   const today = new Date().toISOString().slice(0, 10);
-  const days = await db
-    .select({
-      id: schema.paradeDays.id,
-      date: schema.paradeDays.date,
-      title: schema.paradeDays.title,
-      status: schema.paradeDays.status,
-      isDemo: schema.paradeDays.isDemo,
-    })
-    .from(schema.paradeDays)
-    .orderBy(asc(schema.paradeDays.date));
+  const days = (await db.find("paradeDays", {})).sort((a, b) => a.date.localeCompare(b.date));
   return (
     <>
       <PageHeader back={{ href: "/einstellungen", label: "Einstellungen" }} title="Aufzugstage" subtitle="Pro Aufzugstag gibt es eine Einteilung für jeden der fünf Tänze." />

@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { and, eq, isNull } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db } from "@/db";
 import { createSession, hashPassword } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
 import { normalizePhone, formatPhone } from "@/lib/phone";
@@ -19,13 +18,10 @@ async function validToken(token: string) {
 
 /** Noch nicht aktiviertes Konto zu dieser Nummer, mit Vorname für die Begrüßung. */
 async function pendingAccount(phone: string) {
-  const [row] = await db
-    .select({ id: schema.users.id, name: schema.users.name, firstName: schema.dancers.firstName })
-    .from(schema.users)
-    .leftJoin(schema.dancers, eq(schema.dancers.id, schema.users.dancerId))
-    .where(and(eq(schema.users.phone, phone), isNull(schema.users.passwordHash)))
-    .limit(1);
-  return row;
+  const u = await db.first("users", { phone });
+  if (!u || u.passwordHash) return undefined;
+  const d = await db.get("dancers", u.dancerId);
+  return { id: u.id, name: u.name, firstName: d?.firstName ?? null };
 }
 
 const MSG: Record<string, { tone: "error" | "warn"; text: string }> = {
@@ -61,7 +57,7 @@ export default async function JoinPage({
     const phone = normalizePhone(String(f.get("phone") ?? ""));
     if (!phone) redirect(`${base}?fehler=ungueltig`);
     if (await pendingAccount(phone)) redirect(`${base}?nr=${encodeURIComponent(phone)}`);
-    const [active] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.phone, phone));
+    const active = await db.first("users", { phone });
     redirect(`${base}?fehler=${active ? "aktiv" : "unbekannt"}`);
   }
 
@@ -73,7 +69,7 @@ export default async function JoinPage({
     if (!acc) redirect(`${base}?fehler=unbekannt`);
     const pw = String(f.get("password") ?? "");
     if (pw.length < 8 || pw !== f.get("password2")) redirect(`${base}?nr=${encodeURIComponent(phone!)}&fehler=passwort`);
-    await db.update(schema.users).set({ passwordHash: await hashPassword(pw), inviteTokenHash: null, inviteExpiresAt: null }).where(eq(schema.users.id, acc.id));
+    await db.update("users", acc.id, { passwordHash: await hashPassword(pw), inviteTokenHash: null, inviteExpiresAt: null });
     await audit(acc.id, "konto_aktiviert", "user", acc.id);
     await createSession(acc.id);
     redirect("/einteilung");
