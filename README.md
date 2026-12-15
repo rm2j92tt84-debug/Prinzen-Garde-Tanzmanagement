@@ -17,19 +17,27 @@ erstellt, veröffentlicht und per Push an alle Anwesenden verschickt.
 
 **Noch offen:** Foto der Anwesenheitsliste (Bilderkennung), E-Mail-Fallback, Hosting.
 
-## Lokal starten
+## Lokal starten (mit Firestore-Emulator)
 
 ```bash
-cp .env.example .env        # DATABASE_URL anpassen, VAPID-Schlüssel erzeugen: npx web-push generate-vapid-keys
 npm install
-npm run db:setup          # Tabellen + Grunddaten anlegen
-npm run db:seed             # DEMODATEN – löscht alle vorhandenen Daten!
+npm install -g firebase-tools   # braucht Java
+npm run emulator                # Firestore-Emulator auf 127.0.0.1:8085 (eigenes Terminal)
+# .env: FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 und GCLOUD_PROJECT=demo-tanz
+npm run db:seed                 # DEMODATEN – nur im Emulator, löscht dort alles
 npm run dev
 ```
 
-Für den Livegang siehe ANLEITUNG-LIVEGANG.md.
+Demo-Logins (Passwort `demo1234`): Admin `0170 0000000`, Vorstand `0170 9999999`, Tänzer `0170 0000001` …
+Gruppenlink: `/beitreten/demo-gruppenlink`
 
-Demo-Logins (Passwort `demo1234`): `admin@demo.local`, `max.becker@demo.local`
+## Betrieb auf Firebase
+
+- **App Hosting** baut den Branch `firebase` automatisch (Einstellungen in `apphosting.yaml`: 0–2 Instanzen).
+- **Cloud Firestore** (Frankfurt) – nur der Server greift zu (Admin-SDK); `firestore.rules` sperrt jeden Direktzugriff.
+- Push-Schlüssel liegen geschützt in der Datenbank (`appSettings/vapid`), Wartung und Löschfristen laufen alle 12 Stunden.
+- Umzug aus der bisherigen App: leere Installation → `/einrichtung` → „Daten übernehmen“
+  (später erneut unter Regeln & Admins → „Umzug: Daten erneut übernehmen“).
 
 ## Tests
 
@@ -39,6 +47,5 @@ npm test
 
 ## Technik
 
-Next.js 16 (App Router, Server Actions) · TypeScript · Tailwind CSS 4 · PostgreSQL mit Drizzle ORM
-(läuft auch auf Supabase-Postgres) · eigene Session-Anmeldung (bcrypt, httpOnly-Cookie).
-Alle Rechte werden serverseitig geprüft (`requireAdmin` / `requireDancer`).
+Next.js 16 (App Router, Server Actions) · TypeScript · Tailwind CSS 4 · Google Cloud Firestore (firebase-admin)
+· eigene Session-Anmeldung (bcrypt, httpOnly-Cookie). Alle Rechte werden serverseitig geprüft (`requireAdmin` / `requireStaff`).
