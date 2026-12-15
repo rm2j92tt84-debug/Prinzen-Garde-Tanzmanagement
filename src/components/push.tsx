@@ -11,10 +11,15 @@ function keyBytes(base64: string) {
   return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 }
 
-type State = "loading" | "unsupported" | "ios-install" | "denied" | "off" | "on";
+type State = "loading" | "unsupported" | "ios-install" | "inapp" | "denied" | "off" | "on";
 
 function isIos() {
   return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+/** Eingebaute Browser von WhatsApp, Instagram, Facebook o. Ä. (Android-WebView) können kein Push. */
+function isInAppBrowser() {
+  const ua = navigator.userAgent;
+  return /WhatsApp|FBAN|FBAV|Instagram|Line\/|; wv\)/i.test(ua);
 }
 function isStandalone() {
   return window.matchMedia("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
@@ -25,6 +30,7 @@ function usePush() {
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
+    if (isInAppBrowser()) return setState("inapp");
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !KEY) {
       // Auf dem iPhone gibt es Push nur in der installierten App (Home-Bildschirm).
       setState(typeof navigator !== "undefined" && isIos() && !isStandalone() ? "ios-install" : "unsupported");
@@ -92,18 +98,35 @@ function IosGuide() {
   );
 }
 
+function InAppGuide() {
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="font-medium">Du hast die App aus WhatsApp (oder einer anderen App) heraus geöffnet – dort funktionieren keine Benachrichtigungen.</p>
+      <ol className="list-decimal space-y-1 pl-5">
+        <li>Oben rechts auf <b>⋮</b> tippen und <b>„Im Browser öffnen“</b> wählen (Chrome oder Samsung Internet).</li>
+        <li>Dort anmelden und unter <b>Einstellungen → Meine Daten</b> die Benachrichtigungen aktivieren.</li>
+      </ol>
+      <p className="text-xs text-muted">Samsung-Tipp: Unter Einstellungen → Akku → Hintergrundnutzungslimits den Browser nicht als „Inaktive App“ einstufen, sonst kommen Nachrichten verspätet.</p>
+    </div>
+  );
+}
+
 /** Einstellung in „Meine Daten“. */
 export function PushToggle() {
   const { state, busy, enable, disable } = usePush();
   const [test, setTest] = useState<string | null>(null);
   if (state === "loading") return <p className="text-sm text-muted">Prüfe …</p>;
   if (state === "ios-install") return <IosGuide />;
+  if (state === "inapp") return <InAppGuide />;
   if (state === "unsupported") return <p className="text-sm text-muted">Dieser Browser unterstützt keine Push-Benachrichtigungen.</p>;
   if (state === "denied")
     return <p className="text-sm text-garde-700">Benachrichtigungen sind in den Browser-Einstellungen blockiert. Bitte dort für diese Seite erlauben.</p>;
   return (
     <div className="space-y-2">
       <p className="text-sm">{state === "on" ? "✓ Benachrichtigungen sind auf diesem Gerät aktiv." : "Benachrichtigungen sind auf diesem Gerät aus."}</p>
+      {state === "on" && /Android/i.test(navigator.userAgent) && (
+        <p className="text-xs text-muted">Samsung/Android: Damit Nachrichten pünktlich kommen, den Browser in den Akku-Einstellungen nicht einschränken („Nicht optimiert“ bzw. nicht als inaktive App).</p>
+      )}
       <div className="flex flex-wrap gap-2">
         {state === "on" ? (
           <>
@@ -133,10 +156,10 @@ export function PushToggle() {
 export function PushHint() {
   const { state, busy, enable } = usePush();
   const [hidden, setHidden] = useState(false);
-  if (hidden || !["off", "ios-install"].includes(state)) return null;
+  if (hidden || !["off", "ios-install", "inapp"].includes(state)) return null;
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gold-300 bg-gold-300/20 px-4 py-3 text-sm">
-      {state === "ios-install" ? <IosGuide /> : <span>Aktiviere Benachrichtigungen, um neue Einteilungen sofort zu erhalten.</span>}
+      {state === "ios-install" ? <IosGuide /> : state === "inapp" ? <InAppGuide /> : <span>Aktiviere Benachrichtigungen, um neue Einteilungen sofort zu erhalten.</span>}
       <span className="flex gap-2">
         {state === "off" && <Button size="sm" onClick={enable} disabled={busy}>Aktivieren</Button>}
         <Button size="sm" variant="ghost" onClick={() => setHidden(true)}>Später</Button>

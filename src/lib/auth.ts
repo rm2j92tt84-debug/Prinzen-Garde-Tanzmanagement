@@ -10,12 +10,17 @@ const SESSION_DAYS = 30;
 import { sha256, newToken } from "@/lib/password";
 export { sha256, newToken, hashPassword, verifyPassword } from "@/lib/password";
 
+export type Role = "admin" | "vorstand" | "dancer";
 export type CurrentUser = {
   id: string;
-  email: string;
-  role: "admin" | "dancer";
+  email: string | null;
+  phone: string | null;
+  name: string | null;
+  role: Role;
   dancerId: string | null;
 };
+
+export const ROLE_LABEL: Record<Role, string> = { admin: "Admin", vorstand: "Vorstand/Korpsstab", dancer: "Tänzer" };
 
 export async function createSession(userId: string) {
   const token = newToken();
@@ -44,6 +49,8 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     .select({
       id: schema.users.id,
       email: schema.users.email,
+      phone: schema.users.phone,
+      name: schema.users.name,
       role: schema.users.role,
       dancerId: schema.users.dancerId,
     })
@@ -65,4 +72,17 @@ export async function requireAdmin() {
   const u = await requireUser();
   if (u.role !== "admin") redirect("/einteilung");
   return u;
+}
+
+/** Admin oder Vorstand/Korpsstab: darf alles sehen (Vorstand nur lesen). */
+export async function requireStaff() {
+  const u = await requireUser();
+  if (u.role !== "admin" && u.role !== "vorstand") redirect("/einteilung");
+  return u;
+}
+
+/** Konto zurücksetzen: Passwort löschen und alle Sitzungen beenden – danach meldet sich die Person neu über den Gruppenlink an. */
+export async function resetAccount(userId: string) {
+  await db.update(schema.users).set({ passwordHash: null }).where(eq(schema.users.id, userId));
+  await db.delete(schema.authSessions).where(eq(schema.authSessions.userId, userId));
 }

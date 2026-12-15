@@ -16,8 +16,8 @@ export function NavLinks({ items }: { items: NavItem[] }) {
             key={i.href}
             href={i.href}
             className={cn(
-              "whitespace-nowrap border-b-[3px] px-4 py-3 text-center text-base font-semibold transition-colors",
-              active ? "border-gold-500 text-white" : "border-transparent text-garde-100 hover:text-white",
+              "whitespace-nowrap border-b-[3px] px-4 py-3 text-center text-base font-bold tracking-wide uppercase transition-colors",
+              active ? "border-white text-white" : "border-transparent text-white/75 hover:text-white",
             )}
           >
             {i.label}

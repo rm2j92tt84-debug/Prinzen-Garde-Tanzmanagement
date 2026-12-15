@@ -48,8 +48,10 @@ async function main() {
   const pw = await hashPassword("demo1234");
   const [admin] = await db
     .insert(schema.users)
-    .values({ email: "admin@demo.local", passwordHash: pw, role: "admin" })
+    .values({ phone: "+491700000000", name: "Demo-Admin", passwordHash: pw, role: "admin" })
     .returning();
+  await db.insert(schema.users).values({ phone: "+491709999999", name: "Demo-Vorstand", passwordHash: pw, role: "vorstand" });
+  await db.insert(schema.appSettings).values({ key: "joinToken", value: "demo-gruppenlink" });
 
   const dancers = [];
   const rules = defaultRules();
@@ -61,8 +63,10 @@ async function main() {
       .returning();
     const el = dancesForGroup(effectiveGroup(korps, dancesAs), rules);
     if (el.length) await db.insert(schema.dancerDances).values(el.map((k) => ({ dancerId: d.id, danceId: danceId(k) })));
-    const email = `${first}.${last}`.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue") + "@demo.local";
-    await db.insert(schema.users).values({ email, passwordHash: pw, role: "dancer", dancerId: d.id });
+    // Handynummern 0170 0000001 …; die letzten drei haben sich noch nicht angemeldet (Gruppenlink testen).
+    const nr = dancers.length + 1;
+    const phone = `+4917000000${String(nr).padStart(2, "0")}`;
+    await db.insert(schema.users).values({ phone, passwordHash: nr > DANCERS.length - 3 ? null : pw, role: "dancer", dancerId: d.id });
     dancers.push(d);
   }
 
@@ -89,7 +93,7 @@ async function main() {
     }
   }
 
-  console.log("Fertig. Admin: admin@demo.local / demo1234 · Tänzer z. B. max.becker@demo.local / demo1234");
+  console.log("Fertig. Admin: 0170 0000000 · Vorstand: 0170 9999999 · Tänzer: 0170 0000001 … – Passwort demo1234 · Gruppenlink: /beitreten/demo-gruppenlink");
   process.exit(0);
 }
 

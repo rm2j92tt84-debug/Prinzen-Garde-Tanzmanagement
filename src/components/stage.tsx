@@ -52,7 +52,7 @@ export function Stage({
       <p className="mb-1 text-center text-[11px] text-muted sm:hidden">← zum Verschieben seitlich wischen →</p>
       <div className="overflow-x-auto">
       <div className="min-w-[600px] overflow-hidden rounded-xl border border-beige-300 bg-beige-50">
-        <div className="bg-garde-800 py-1.5 text-center text-[11px] font-bold tracking-[0.2em] text-gold-300 uppercase">Vorne · Zuschauer</div>
+        <div className="bg-garde-700 py-1.5 text-center text-[11px] font-bold tracking-[0.2em] text-white uppercase">Vorne · Zuschauer</div>
         <div className="flex">
           <SideLabel>Reiterseite</SideLabel>
           <div

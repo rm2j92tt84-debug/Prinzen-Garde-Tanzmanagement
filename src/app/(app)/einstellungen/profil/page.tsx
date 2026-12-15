@@ -6,7 +6,9 @@ import { Flash } from "@/components/flash";
 import { ConfirmButton } from "@/components/confirm-button";
 import { PushToggle } from "@/components/push";
 import { Badge, Card, CardHeader, Field, inputClass, PageHeader } from "@/components/ui";
-import { changePassword, linkMyDancer, saveMyTiefschritt } from "@/app/(app)/actions";
+import { changePassword, linkMyDancer, saveMyPhone, saveMyTiefschritt } from "@/app/(app)/actions";
+import { formatPhone } from "@/lib/phone";
+import { ROLE_LABEL } from "@/lib/auth";
 import { GROUPS, KORPS, effectiveGroup } from "@/lib/formations";
 
 export default async function Profile({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string }> }) {
@@ -24,7 +26,10 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
       <Flash sp={await searchParams} />
       <div className="grid gap-6 md:grid-cols-2">
         <Card>
-          <CardHeader title={me ? `${me.firstName} ${me.lastName}` : "Admin-Konto"} sub={me ? (me.korps && me.korps in KORPS ? KORPS[me.korps as keyof typeof KORPS] : "Kein Korps zugeordnet") : u.email} />
+          <CardHeader
+            title={me ? `${me.firstName} ${me.lastName}` : u.name ?? `${ROLE_LABEL[u.role]}-Konto`}
+            sub={[me ? (me.korps && me.korps in KORPS ? KORPS[me.korps as keyof typeof KORPS] : "Kein Korps zugeordnet") : null, u.role !== "dancer" ? ROLE_LABEL[u.role] : null].filter(Boolean).join(" · ")}
+          />
           <div className="space-y-4 p-5 text-sm">
             {me ? (
               <div>
@@ -56,7 +61,11 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
                 </form>
               </div>
             ) : (
-              <p className="text-muted">Dieses Konto ist keinem Tänzer zugeordnet – du bekommst daher keine eigene Einteilung und keine Push-Nachrichten zu Einteilungen.</p>
+              <p className="text-muted">
+                {u.role === "vorstand"
+                  ? "Vorstand/Korpsstab-Konto: Du siehst alle Einteilungen, Tänzer und Statistiken, kannst aber nichts ändern."
+                  : "Dieses Konto ist keinem Tänzer zugeordnet – du bekommst daher keine eigene Einteilung und keine Push-Nachrichten zu Einteilungen."}
+              </p>
             )}
             {u.role === "admin" && (
               <form action={linkMyDancer} className="space-y-2 rounded-lg border border-beige-200 p-3">
@@ -72,10 +81,12 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
                 <ConfirmButton variant="secondary" size="sm">Speichern</ConfirmButton>
               </form>
             )}
-            <div>
-              <div className="text-muted">E-Mail</div>
-              <div>{u.email}</div>
-            </div>
+            <form action={saveMyPhone} className="space-y-2 rounded-lg border border-beige-200 p-3">
+              <Field label="Handynummer (Anmeldename)" hint={u.phone ? undefined : "Noch keine Nummer hinterlegt – du meldest dich bisher mit deiner E-Mail an."}>
+                <input name="phone" type="tel" inputMode="tel" required defaultValue={formatPhone(u.phone)} placeholder="0170 1234567" className={inputClass} />
+              </Field>
+              <ConfirmButton variant="secondary" size="sm">Speichern</ConfirmButton>
+            </form>
           </div>
         </Card>
         <div className="space-y-6">

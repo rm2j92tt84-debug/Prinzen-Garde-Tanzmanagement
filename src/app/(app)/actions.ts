@@ -1,17 +1,17 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { appOrigin } from "@/lib/origin";
-import { and, eq, gte, inArray, lte, notInArray, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, notInArray, or } from "drizzle-orm";
+import type { Snapshot } from "@/lib/published";
 import { z } from "zod";
 import { db, schema } from "@/db";
-import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, sha256 } from "@/lib/auth";
+import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, resetAccount, ROLE_LABEL } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { ensureDayParade, getDances, loadDay, markChanged, publishDay, runAllocation } from "@/lib/days";
 import { getSettings, setSetting } from "@/lib/settings";
 import { GROUPS, GROUP_KEYS, KORPS, FORMATIONS, activeVariant, effectiveGroup, positionOf, type Group, type PositionRules } from "@/lib/formations";
 import { needsErfahren } from "@/lib/allocation/engine";
-import { inviteText, sendMail } from "@/lib/mail";
+import { normalizePhone, formatPhone } from "@/lib/phone";
 import { matchNames, splitNames, type NameMatch } from "@/lib/names";
 
 type Tone = "success" | "error" | "warn";
@@ -33,7 +33,8 @@ const safeReturn = (f: FormData, fallback: string) => {
 };
 
 /* ================================================================== */
-/* Einteilung: manuelle Änderungen (werden sofort veröffentlicht)      */
+/* Einteilung: Bearbeiten-Modus – Änderungen sammeln, erst beim        */
+/* Speichern veröffentlichen und per Push benachrichtigen              */
 /* ================================================================== */
 
 /** Prüft, ob eine Person eine Position laut Regeln tanzen darf. */
@@ -67,9 +68,42 @@ async function checkPosition(dayId: string, danceId: number, positionKey: string
   return { parade, pos } as const;
 }
 
-async function publishAfterEdit(dayId: string, userId: string) {
-  const r = await publishDay(dayId, userId, true);
-  return r.ok && r.notified ? ` ${r.notified} Tänzer benachrichtigt.` : "";
+/** Ohne den Bearbeiten-Parameter zurück zur Einteilung. */
+const viewPath = (path: string) => {
+  const u = new URL(path, "http://x");
+  for (const k of ["edit", "pos", "msg", "tone"]) u.searchParams.delete(k);
+  return u.pathname + u.search;
+};
+
+/** Bearbeitung abschließen: alle gesammelten Änderungen veröffentlichen, Betroffene per Push informieren. */
+export async function saveEdits(dayId: string, f: FormData) {
+  const user = await requireAdmin();
+  const path = viewPath(safeReturn(f, "/einteilung"));
+  const r = await publishDay(dayId, user.id, true);
+  if (!r.ok) back(path, "Speichern nicht möglich.", "error");
+  back(path, r.notified ? `Gespeichert und veröffentlicht – ${r.notified} betroffene Tänzer benachrichtigt.` : "Gespeichert. Für keinen Tänzer hat sich etwas geändert.");
+}
+
+/** Bearbeitung verwerfen: zurück auf den zuletzt veröffentlichten Stand. */
+export async function discardEdits(dayId: string, f: FormData) {
+  const user = await requireAdmin();
+  const path = viewPath(safeReturn(f, "/einteilung"));
+  const loaded = await loadDay(dayId);
+  if (!loaded) back(path, "Aufzugstag nicht gefunden.", "error");
+  const [pub] = await db.select().from(schema.publications).where(eq(schema.publications.dayId, dayId)).orderBy(desc(schema.publications.version)).limit(1);
+  const snap = pub?.snapshot as Snapshot | undefined;
+  if (!snap) back(path, "Es gibt noch keine veröffentlichte Einteilung, auf die zurückgesetzt werden kann.", "warn");
+  const paradeIds = loaded.parades.map((p) => p.id);
+  const rows = snap.parades
+    .filter((p) => paradeIds.includes(p.id))
+    .flatMap((p) => p.assignments.filter((a) => a.position).map((a) => ({ paradeId: p.id, danceId: a.danceId, dancerId: a.dancerId, position: a.position!, locked: false, source: "auto" as const })));
+  await db.transaction(async (tx) => {
+    await tx.delete(schema.assignments).where(inArray(schema.assignments.paradeId, paradeIds));
+    if (rows.length) await tx.insert(schema.assignments).values(rows);
+    await tx.update(schema.paradeDays).set({ status: "published" }).where(eq(schema.paradeDays.id, dayId));
+  });
+  await audit(user.id, "aenderungen_verworfen", "parade_day", dayId);
+  back(path, "Änderungen verworfen – es gilt wieder die veröffentlichte Einteilung.");
 }
 
 /** Person auf eine Position setzen. War sie schon in diesem Tanz, wechselt sie die Position. */
@@ -96,7 +130,7 @@ export async function setPosition(dayId: string, danceId: number, positionKey: s
     await markChanged(dayId, tx);
   });
   await audit(user.id, "position_gesetzt", "assignment", c.parade.id, { danceId, position: positionKey, dancerId });
-  back(path, `${c.pos.label} besetzt.` + (await publishAfterEdit(dayId, user.id)));
+  back(path, `${c.pos.label} besetzt – noch nicht gespeichert.`);
 }
 
 export async function clearPosition(dayId: string, danceId: number, positionKey: string, f: FormData) {
@@ -110,7 +144,7 @@ export async function clearPosition(dayId: string, danceId: number, positionKey:
     .where(and(eq(schema.assignments.paradeId, parade.id), eq(schema.assignments.danceId, danceId), eq(schema.assignments.position, positionKey)));
   await markChanged(dayId);
   await audit(user.id, "position_geleert", "assignment", parade.id, { danceId, position: positionKey });
-  back(path, "Position geleert." + (await publishAfterEdit(dayId, user.id)));
+  back(path, "Position geleert – noch nicht gespeichert.");
 }
 
 /* ================================================================== */
@@ -239,8 +273,12 @@ export async function createDancer(f: FormData) {
   const [d] = await db.insert(schema.dancers).values({ ...v, active: true }).returning();
   const danceIds = f.getAll("dances").map(Number);
   if (danceIds.length) await db.insert(schema.dancerDances).values(danceIds.map((danceId) => ({ dancerId: d.id, danceId })));
+  await syncDancerPhone(d.id, str(f, "phone"), `/einstellungen/taenzer/${d.id}`);
   await audit(user.id, "angelegt", "dancer", d.id);
-  back(`/einstellungen/taenzer/${d.id}`, "Tänzer angelegt. Jetzt optional ein Konto anlegen, damit die Person die App nutzen kann.");
+  back(
+    `/einstellungen/taenzer/${d.id}`,
+    str(f, "phone") ? "Tänzer angelegt. Die Person kann sich jetzt über den Gruppenlink mit ihrer Handynummer anmelden." : "Tänzer angelegt. Ohne Handynummer kann sich die Person noch nicht anmelden.",
+  );
 }
 
 export async function updateDancer(dancerId: string, f: FormData) {
@@ -253,6 +291,7 @@ export async function updateDancer(dancerId: string, f: FormData) {
     await tx.delete(schema.dancerDances).where(eq(schema.dancerDances.dancerId, dancerId));
     if (danceIds.length) await tx.insert(schema.dancerDances).values(danceIds.map((danceId) => ({ dancerId, danceId })));
   });
+  if (f.has("phone")) await syncDancerPhone(dancerId, str(f, "phone"), `/einstellungen/taenzer/${dancerId}`);
   await audit(user.id, "bearbeitet", "dancer", dancerId, { tänze: danceIds });
   back(`/einstellungen/taenzer/${dancerId}`, "Gespeichert.");
 }
@@ -264,33 +303,88 @@ export async function deleteDancer(dancerId: string) {
   back("/einstellungen/taenzer", "Tänzer gelöscht.");
 }
 
-export async function inviteUser(f: FormData) {
-  const admin = await requireAdmin();
-  const email = str(f, "email").toLowerCase();
-  const dancerId = str(f, "dancerId") || null;
-  const role = f.get("role") === "admin" ? "admin" : "dancer";
-  const path = dancerId ? `/einstellungen/taenzer/${dancerId}` : "/einstellungen/regeln";
-  if (!z.string().email().safeParse(email).success) back(path, "Bitte eine gültige E-Mail-Adresse angeben.", "error");
-  const token = newToken();
-  const values = { inviteTokenHash: sha256(token), inviteExpiresAt: new Date(Date.now() + 14 * 86400_000) };
-  const [existing] = await db.select().from(schema.users).where(eq(schema.users.email, email));
-  if (existing) {
-    if (dancerId && existing.dancerId && existing.dancerId !== dancerId) back(path, "Diese E-Mail gehört bereits zu einem anderen Tänzer.", "error");
-    await db.update(schema.users).set({ ...values, dancerId: dancerId ?? existing.dancerId }).where(eq(schema.users.id, existing.id));
-  } else {
-    await db.insert(schema.users).values({ email, role, dancerId, ...values });
+/* ---------- Konten per Handynummer ---------- */
+
+/**
+ * Legt das Konto eines Tänzers zu seiner Handynummer an bzw. ändert die Nummer.
+ * Die Person aktiviert es selbst über den Gruppenlink (Nummer eingeben → Passwort festlegen).
+ */
+async function syncDancerPhone(dancerId: string, raw: string, path: string) {
+  const [account] = await db.select().from(schema.users).where(eq(schema.users.dancerId, dancerId));
+  if (!raw) {
+    if (account && !account.passwordHash && !account.email && account.role === "dancer") await db.delete(schema.users).where(eq(schema.users.id, account.id));
+    else if (account) await db.update(schema.users).set({ phone: null }).where(eq(schema.users.id, account.id));
+    return;
   }
-  const link = `${await appOrigin()}/einladung/${token}`;
-  const { subject, text } = inviteText(link, existing?.role === "admin" ? "admin" : role);
-  const mail = await sendMail(email, subject, text);
-  await audit(admin.id, "eingeladen", "user", email, { role, mail: mail.ok });
-  const q = `einladung=${token}&an=${encodeURIComponent(email)}`;
-  if (mail.ok) back(`${path}?${q}`, `Einladung per E-Mail an ${email} verschickt (14 Tage gültig).`);
-  back(
-    `${path}?${q}`,
-    `Einladung erstellt, aber nicht automatisch verschickt: ${mail.reason} Du kannst sie unten per E-Mail-Programm oder WhatsApp weitergeben.`,
-    "warn",
-  );
+  const phone = normalizePhone(raw);
+  if (!phone) back(path, "Die Handynummer ist ungültig. Beispiel: 0170 1234567", "error");
+  const [other] = await db.select().from(schema.users).where(eq(schema.users.phone, phone));
+  if (other && other.id !== account?.id) {
+    if (other.dancerId && other.dancerId !== dancerId) back(path, "Diese Handynummer gehört bereits zu einer anderen Person.", "error");
+    // z. B. ein Admin-Konto ohne Tänzer: mit diesem Tänzer verknüpfen statt doppelt anlegen
+    await db.update(schema.users).set({ dancerId }).where(eq(schema.users.id, other.id));
+    if (account) await db.delete(schema.users).where(eq(schema.users.id, account.id));
+    return;
+  }
+  if (account) await db.update(schema.users).set({ phone }).where(eq(schema.users.id, account.id));
+  else await db.insert(schema.users).values({ phone, role: "dancer", dancerId });
+}
+
+/** Admin oder Vorstand/Korpsstab anlegen (oder eine vorhandene Nummer zur Rolle befördern). */
+export async function createStaffAccount(f: FormData) {
+  const admin = await requireAdmin();
+  const path = "/einstellungen/regeln";
+  const name = str(f, "name");
+  const phone = normalizePhone(str(f, "phone"));
+  const role = f.get("role") === "admin" ? "admin" : "vorstand";
+  if (!phone) back(path, "Bitte eine gültige Handynummer angeben.", "error");
+  const [existing] = await db.select().from(schema.users).where(eq(schema.users.phone, phone));
+  if (existing) await db.update(schema.users).set({ role, name: existing.name ?? (name || null) }).where(eq(schema.users.id, existing.id));
+  else await db.insert(schema.users).values({ phone, role, name: name || null });
+  await audit(admin.id, "konto_angelegt", "user", phone, { role });
+  back(path, `${ROLE_LABEL[role]}-Konto für ${formatPhone(phone)} angelegt. Die Person meldet sich über den Gruppenlink an.`);
+}
+
+/** Admin-/Vorstandsrechte entziehen. Tänzer bleiben Tänzer, reine Verwaltungskonten werden gelöscht. */
+export async function removeStaffAccount(userId: string) {
+  const admin = await requireAdmin();
+  if (userId === admin.id) back("/einstellungen/regeln", "Du kannst dir die Rechte nicht selbst entziehen.", "error");
+  const [u] = await db.select().from(schema.users).where(eq(schema.users.id, userId));
+  if (!u) back("/einstellungen/regeln");
+  if (u.dancerId) await db.update(schema.users).set({ role: "dancer" }).where(eq(schema.users.id, userId));
+  else await db.delete(schema.users).where(eq(schema.users.id, userId));
+  await audit(admin.id, "rechte_entzogen", "user", userId);
+  back("/einstellungen/regeln", "Rechte entzogen.");
+}
+
+/** Passwort vergessen o. Ä.: Konto zurücksetzen, die Person meldet sich erneut über den Gruppenlink an. */
+export async function resetUserAccount(userId: string, f: FormData) {
+  const admin = await requireAdmin();
+  const path = safeReturn(f, "/einstellungen/taenzer");
+  await resetAccount(userId);
+  await audit(admin.id, "konto_zurueckgesetzt", "user", userId);
+  back(path, "Konto zurückgesetzt. Die Person kann über den Gruppenlink mit ihrer Handynummer ein neues Passwort festlegen.");
+}
+
+/** Neuen Gruppenlink erzeugen – der alte funktioniert danach nicht mehr. */
+export async function renewJoinLink() {
+  const admin = await requireAdmin();
+  await setSetting("joinToken", newToken().slice(0, 24));
+  await audit(admin.id, "gruppenlink_erneuert", "settings", "joinToken");
+  back("/einstellungen/regeln#gruppenlink", "Neuer Anmeldelink erstellt. Der alte Link funktioniert nicht mehr.");
+}
+
+/** Eigene Handynummer ändern (Anmeldename). */
+export async function saveMyPhone(f: FormData) {
+  const u = await requireUser();
+  const path = "/einstellungen/profil";
+  const phone = normalizePhone(str(f, "phone"));
+  if (!phone) back(path, "Bitte eine gültige Handynummer angeben.", "error");
+  const [other] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.phone, phone));
+  if (other && other.id !== u.id) back(path, "Diese Handynummer ist bereits einem anderen Konto zugeordnet.", "error");
+  await db.update(schema.users).set({ phone }).where(eq(schema.users.id, u.id));
+  await audit(u.id, "handynummer_geaendert", "user", u.id);
+  back(path, `Gespeichert. Du meldest dich ab jetzt mit ${formatPhone(phone)} an.`);
 }
 
 /* ================================================================== */
@@ -326,25 +420,6 @@ export async function saveSettings(f: FormData) {
   back("/einstellungen/regeln", "Regeln gespeichert. Sie gelten ab der nächsten Einteilung.");
 }
 
-export async function saveMailSettings(f: FormData) {
-  const user = await requireAdmin();
-  const { mail } = await getSettings();
-  const key = str(f, "brevoApiKey");
-  const senderEmail = str(f, "senderEmail").toLowerCase();
-  if (senderEmail && !z.string().email().safeParse(senderEmail).success)
-    back("/einstellungen/regeln", "Bitte eine gültige Absender-Adresse angeben.", "error");
-  await setSetting("mail", {
-    brevoApiKey: f.get("removeKey") !== null ? "" : key || mail.brevoApiKey || "",
-    senderEmail,
-    senderName: str(f, "senderName") || "Prinzen-Garde Köln",
-  });
-  await audit(user.id, "email_einstellungen", "settings", null, { absender: senderEmail, schluessel_neu: !!key });
-  if (f.get("test") !== null) {
-    const r = await sendMail(user.email, "Testnachricht Tanzmanagement", "Der E-Mail-Versand funktioniert.");
-    back("/einstellungen/regeln", r.ok ? `Gespeichert. Test-E-Mail an ${user.email} verschickt.` : `Gespeichert, aber der Test schlug fehl: ${r.reason}`, r.ok ? "success" : "error");
-  }
-  back("/einstellungen/regeln", "E-Mail-Einstellungen gespeichert.");
-}
 
 /** Tänzer können selbst angeben, ob sie Tiefschritte können. */
 export async function saveMyTiefschritt(f: FormData) {

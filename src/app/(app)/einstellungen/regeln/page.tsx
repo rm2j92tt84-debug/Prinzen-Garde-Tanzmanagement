@@ -1,5 +1,5 @@
 import { appOrigin } from "@/lib/origin";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireAdmin } from "@/lib/auth";
 import { getDances } from "@/lib/days";
@@ -7,26 +7,29 @@ import { getSettings } from "@/lib/settings";
 import { Flash } from "@/components/flash";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Badge, Card, CardHeader, Field, inputClass, PageHeader, cn } from "@/components/ui";
-import { inviteUser, saveMailSettings, saveSettings } from "@/app/(app)/actions";
+import { createStaffAccount, removeStaffAccount, renewJoinLink, resetUserAccount, saveSettings } from "@/app/(app)/actions";
 import { FORMATIONS, GROUPS, GROUP_KEYS } from "@/lib/formations";
-import { mailConfig } from "@/lib/mail";
-import { InviteShare } from "@/components/invite-share";
+import { JoinLinkShare } from "@/components/invite-share";
+import { formatPhone } from "@/lib/phone";
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string; einladung?: string; an?: string }> }) {
-  await requireAdmin();
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string }> }) {
+  const me = await requireAdmin();
   const sp = await searchParams;
-  const [settings, dances, conflicts, admins, log, mail] = await Promise.all([
+  const [settings, dances, conflicts, staff, log] = await Promise.all([
     getSettings(),
     getDances(),
     db.select().from(schema.danceConflicts),
-    db.select().from(schema.users).where(eq(schema.users.role, "admin")),
     db
-      .select({ at: schema.auditLog.at, action: schema.auditLog.action, entity: schema.auditLog.entity, email: schema.users.email })
+      .select({ id: schema.users.id, role: schema.users.role, name: schema.users.name, phone: schema.users.phone, email: schema.users.email, active: schema.users.passwordHash, firstName: schema.dancers.firstName, lastName: schema.dancers.lastName })
+      .from(schema.users)
+      .leftJoin(schema.dancers, eq(schema.dancers.id, schema.users.dancerId))
+      .where(inArray(schema.users.role, ["admin", "vorstand"])),
+    db
+      .select({ at: schema.auditLog.at, action: schema.auditLog.action, entity: schema.auditLog.entity, email: schema.users.email, phone: schema.users.phone, name: schema.users.name })
       .from(schema.auditLog)
       .leftJoin(schema.users, eq(schema.users.id, schema.auditLog.userId))
       .orderBy(desc(schema.auditLog.at))
       .limit(25),
-    mailConfig(),
   ]);
   const pairs = dances.flatMap((a, i) => dances.slice(i + 1).map((b) => [a, b] as const));
   const origin = await appOrigin();
@@ -35,7 +38,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     <>
       <PageHeader back={{ href: "/einstellungen", label: "Einstellungen" }} title="Regeln & Admins" />
       <Flash sp={sp} />
-      {sp.einladung && <InviteShare link={`${origin}/einladung/${sp.einladung}`} email={sp.an} />}
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader title="Regeln für die Auslosung" />
@@ -119,45 +121,59 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </form>
         </Card>
         <div className="space-y-6">
+          <Card id="gruppenlink">
+            <CardHeader title="Anmeldelink für die Gruppe" sub="Einmal in die WhatsApp-Gruppe schicken – alle melden sich damit selbst an" />
+            <div className="space-y-3 p-5 text-sm">
+              <p className="text-xs text-muted">
+                Wer den Link öffnet, gibt seine Handynummer ein. Ist sie bei einem Tänzer oder Konto hinterlegt, wird das Konto verbunden und die Person legt nur noch ihr Passwort fest.
+                Danach: Anmeldung mit Handynummer + Passwort.
+              </p>
+              {settings.joinToken ? <JoinLinkShare link={`${origin}/beitreten/${settings.joinToken}`} /> : <p>Noch kein Link erzeugt.</p>}
+              <form action={renewJoinLink}>
+                <ConfirmButton variant="secondary" size="sm" confirm={settings.joinToken ? "Neuen Link erzeugen? Der bisherige Link funktioniert dann nicht mehr (bereits angemeldete Personen bleiben angemeldet)." : undefined}>
+                  {settings.joinToken ? "Neuen Link erzeugen" : "Link erzeugen"}
+                </ConfirmButton>
+              </form>
+            </div>
+          </Card>
           <Card>
-            <CardHeader title="Admin-Konten" />
+            <CardHeader title="Admins & Vorstand/Korpsstab" sub="Admins dürfen alles · Vorstand/Korpsstab sieht alles, kann aber nichts ändern" />
             <ul className="divide-y divide-beige-200 text-sm">
-              {admins.map((a) => (
-                <li key={a.id} className="flex justify-between px-5 py-2">
-                  {a.email} {a.passwordHash ? <Badge tone="green">aktiv</Badge> : <Badge tone="amber">eingeladen</Badge>}
+              {staff.map((a) => (
+                <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-2">
+                  <span>
+                    <span className="font-medium">{a.firstName ? `${a.firstName} ${a.lastName}` : a.name ?? "–"}</span>
+                    <span className="block text-xs text-muted">{formatPhone(a.phone) || a.email}</span>
+                  </span>
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone={a.role === "admin" ? "red" : "gold"}>{a.role === "admin" ? "Admin" : "Vorstand/Korpsstab"}</Badge>
+                    {a.active ? <Badge tone="green">aktiv</Badge> : <Badge tone="amber">wartet auf Anmeldung</Badge>}
+                    {a.id !== me.id && (
+                      <>
+                        {a.active && (
+                          <form action={resetUserAccount.bind(null, a.id)}>
+                            <input type="hidden" name="returnTo" value="/einstellungen/regeln" />
+                            <ConfirmButton variant="ghost" size="sm" confirm="Passwort zurücksetzen und auf allen Geräten abmelden?">Zurücksetzen</ConfirmButton>
+                          </form>
+                        )}
+                        <form action={removeStaffAccount.bind(null, a.id)}>
+                          <ConfirmButton variant="ghost" size="sm" confirm="Rechte entziehen?">Entfernen</ConfirmButton>
+                        </form>
+                      </>
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>
-            <form action={inviteUser} className="flex gap-2 border-t border-beige-200 p-4">
-              <input type="hidden" name="role" value="admin" />
-              <input type="email" name="email" required placeholder="E-Mail des neuen Admins" className={inputClass} />
-              <ConfirmButton variant="secondary" size="sm">Einladen</ConfirmButton>
-            </form>
-          </Card>
-          <Card>
-            <CardHeader title="E-Mail-Versand" sub={mail.ready ? `Aktiv · Absender ${mail.senderEmail}` : "Noch nicht eingerichtet – Einladungen dann per WhatsApp oder eigenem E-Mail-Programm"} />
-            <form action={saveMailSettings} className="space-y-3 p-5 text-sm">
-              <p className="text-xs text-muted">
-                Für den automatischen Versand von Einladungen nutzt die App den Dienst Brevo (kostenlos bis 300 E-Mails am Tag). Dort ein Konto anlegen, die Absender-Adresse bestätigen und unter „SMTP &amp; API“ einen API-Schlüssel erstellen.
-              </p>
-              <Field label="Absender-Adresse" hint="Muss bei Brevo als Absender bestätigt sein.">
-                <input type="email" name="senderEmail" defaultValue={settings.mail.senderEmail ?? ""} className={inputClass} placeholder="z. B. tanzen@prinzengarde.de" />
-              </Field>
-              <Field label="Absender-Name">
-                <input name="senderName" defaultValue={settings.mail.senderName ?? "Prinzen-Garde Köln"} className={inputClass} />
-              </Field>
-              <Field label="Brevo-API-Schlüssel" hint={settings.mail.brevoApiKey ? "Ein Schlüssel ist hinterlegt. Leer lassen, um ihn zu behalten." : "Beginnt mit „xkeysib-“."}>
-                <input type="password" name="brevoApiKey" autoComplete="off" className={inputClass} placeholder={settings.mail.brevoApiKey ? "•••••••• (hinterlegt)" : ""} />
-              </Field>
-              {settings.mail.brevoApiKey && (
-                <label className="flex items-center gap-2 text-xs">
-                  <input type="checkbox" name="removeKey" className="accent-garde-700" /> Schlüssel entfernen
-                </label>
-              )}
-              <div className="flex flex-wrap gap-2">
-                <ConfirmButton variant="secondary" size="sm">Speichern</ConfirmButton>
-                <ConfirmButton size="sm" name="test" value="1">Speichern &amp; Test-E-Mail an mich</ConfirmButton>
-              </div>
+            <form action={createStaffAccount} className="grid gap-2 border-t border-beige-200 p-4 sm:grid-cols-2">
+              <input name="name" placeholder="Name" className={inputClass} />
+              <input name="phone" type="tel" inputMode="tel" required placeholder="Handynummer" className={inputClass} />
+              <select name="role" defaultValue="vorstand" className={inputClass}>
+                <option value="vorstand">Vorstand/Korpsstab (nur ansehen)</option>
+                <option value="admin">Admin (alle Rechte)</option>
+              </select>
+              <ConfirmButton variant="secondary">Hinzufügen</ConfirmButton>
+              <p className="text-xs text-muted sm:col-span-2">Ist die Nummer schon bei einem Tänzer hinterlegt, bekommt dieses Konto die Rechte zusätzlich.</p>
             </form>
           </Card>
           <Card>
@@ -169,7 +185,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                     <span className="font-medium">{l.action.replace(/_/g, " ")}</span> · {l.entity}
                   </span>
                   <span className="text-muted">
-                    {l.email ?? "System"} · {l.at.toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
+                    {l.name ?? (formatPhone(l.phone) || l.email || "System")} · {l.at.toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
                   </span>
                 </li>
               ))}

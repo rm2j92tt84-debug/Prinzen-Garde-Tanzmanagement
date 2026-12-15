@@ -16,13 +16,17 @@ const ADMIN: Item[] = [
   { href: "/einstellungen/regeln", title: "Regeln & Admins", text: "Auslosungsregeln, Admin-Konten, Änderungsprotokoll", icon: "⚙️" },
 ];
 
+const VORSTAND: Item[] = [
+  { href: "/einstellungen/taenzer", title: "Tänzerübersicht", text: "Alle Tänzer, Korps und Tanzberechtigungen (nur ansehen)", icon: "💃" },
+];
+
 function Tile({ i }: { i: Item }) {
   return (
     <Link href={i.href}>
-      <Card className={`flex h-full items-start gap-4 p-5 transition-shadow hover:shadow-md ${i.primary ? "border-gold-400 bg-gold-300/20" : ""}`}>
+      <Card className={`flex h-full items-start gap-4 p-5 transition-shadow hover:shadow-md ${i.primary ? "border-garde-700 bg-garde-50" : ""}`}>
         <span className="text-2xl" aria-hidden>{i.icon}</span>
         <div>
-          <div className="font-display text-lg font-semibold text-garde-800">{i.title}</div>
+          <div className="font-display text-lg font-bold text-garde-700">{i.title}</div>
           <div className="text-sm text-muted">{i.text}</div>
         </div>
       </Card>
@@ -37,11 +41,17 @@ export default async function SettingsIndex() {
       <PageHeader title="Einstellungen" />
       {user.role === "admin" && (
         <>
-          <h2 className="mb-2 text-xs font-semibold tracking-wide text-gold-600 uppercase">Verwaltung</h2>
+          <h2 className="mb-2 text-xs font-bold tracking-wide text-garde-700 uppercase">Verwaltung</h2>
           <div className="mb-8 grid gap-4 sm:grid-cols-2">{ADMIN.map((i) => <Tile key={i.href} i={i} />)}</div>
         </>
       )}
-      <h2 className="mb-2 text-xs font-semibold tracking-wide text-gold-600 uppercase">Persönlich</h2>
+      {user.role === "vorstand" && (
+        <>
+          <h2 className="mb-2 text-xs font-bold tracking-wide text-garde-700 uppercase">Überblick (Vorstand/Korpsstab)</h2>
+          <div className="mb-8 grid gap-4 sm:grid-cols-2">{VORSTAND.map((i) => <Tile key={i.href} i={i} />)}</div>
+        </>
+      )}
+      <h2 className="mb-2 text-xs font-bold tracking-wide text-garde-700 uppercase">Persönlich</h2>
       <div className="grid gap-4 sm:grid-cols-2">{ALL.map((i) => <Tile key={i.href} i={i} />)}</div>
     </>
   );

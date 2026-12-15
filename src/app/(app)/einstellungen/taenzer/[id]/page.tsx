@@ -1,4 +1,3 @@
-import { appOrigin } from "@/lib/origin";
 import { notFound } from "next/navigation";
 import { desc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
@@ -6,19 +5,20 @@ import { requireAdmin } from "@/lib/auth";
 import { formatDate, getDances } from "@/lib/days";
 import { Flash } from "@/components/flash";
 import { ConfirmButton } from "@/components/confirm-button";
-import { Badge, Card, CardHeader, DemoBadge, EmptyState, Field, inputClass, PageHeader } from "@/components/ui";
+import { Badge, Card, CardHeader, DemoBadge, EmptyState, PageHeader } from "@/components/ui";
 import { DancerForm } from "../form";
 import { getSettings } from "@/lib/settings";
 import { KORPS, allowedByGroup, positionOf } from "@/lib/formations";
-import { InviteShare } from "@/components/invite-share";
-import { deleteDancer, inviteUser, updateDancer } from "@/app/(app)/actions";
+import { formatPhone } from "@/lib/phone";
+import Link from "next/link";
+import { deleteDancer, resetUserAccount, updateDancer } from "@/app/(app)/actions";
 
 export default async function DancerPage({
   params,
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ msg?: string; tone?: string; einladung?: string; an?: string }>;
+  searchParams: Promise<{ msg?: string; tone?: string }>;
 }) {
   await requireAdmin();
   const { id } = await params;
@@ -45,7 +45,6 @@ export default async function DancerPage({
       .orderBy(desc(schema.paradeDays.date), schema.dances.sortOrder),
     getSettings(),
   ]);
-  const origin = await appOrigin();
 
   return (
     <>
@@ -55,7 +54,6 @@ export default async function DancerPage({
         subtitle={<span className="flex gap-2">{dancer.korps ? KORPS[dancer.korps as keyof typeof KORPS] : "Kein Korps zugeordnet"} {dancer.isDemo && <DemoBadge />}</span>}
       />
       <Flash sp={sp} />
-      {sp.einladung && <InviteShare link={`${origin}/einladung/${sp.einladung}`} email={sp.an} />}
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader title="Stammdaten & Berechtigungen" />
@@ -66,26 +64,37 @@ export default async function DancerPage({
             eligible={elig.map((e) => e.danceId)}
             allowedByGroup={allowedByGroup(settings.positionRules, dances)}
             submit="Speichern"
+            phone={account?.phone}
+            accountActive={!!account?.passwordHash}
           />
         </Card>
         <div className="space-y-6">
           <Card>
             <CardHeader title="Benutzerkonto" />
             <div className="space-y-3 p-5 text-sm">
-              {account ? (
-                <p>
-                  {account.email} {account.passwordHash ? <Badge tone="green">aktiv</Badge> : <Badge tone="amber">Einladung offen</Badge>}
-                </p>
+              {account?.phone || account?.email ? (
+                <>
+                  <p className="flex flex-wrap items-center gap-2">
+                    {formatPhone(account.phone) || account.email}
+                    {account.passwordHash ? <Badge tone="green">aktiv</Badge> : <Badge tone="amber">wartet auf Anmeldung</Badge>}
+                    {account.role !== "dancer" && <Badge tone="red">{account.role === "admin" ? "Admin" : "Vorstand"}</Badge>}
+                  </p>
+                  {account.passwordHash ? (
+                    <form action={resetUserAccount.bind(null, account.id)}>
+                      <input type="hidden" name="returnTo" value={`/einstellungen/taenzer/${id}`} />
+                      <ConfirmButton variant="secondary" size="sm" confirm="Konto zurücksetzen? Das Passwort wird gelöscht und die Person auf allen Geräten abgemeldet. Sie kann sich danach über den Gruppenlink neu anmelden.">
+                        Konto zurücksetzen (Passwort vergessen)
+                      </ConfirmButton>
+                    </form>
+                  ) : (
+                    <p className="text-xs text-muted">
+                      Die Person öffnet den <Link href="/einstellungen/regeln#gruppenlink" className="underline">Anmeldelink aus der Gruppe</Link>, gibt diese Nummer ein und legt ihr Passwort fest.
+                    </p>
+                  )}
+                </>
               ) : (
-                <p className="text-muted">Noch kein Konto.</p>
+                <p className="text-muted">Noch kein Zugang. Trage links eine Handynummer ein und speichere – dann kann sich die Person über den Gruppenlink anmelden.</p>
               )}
-              <form action={inviteUser} className="space-y-2">
-                <input type="hidden" name="dancerId" value={id} />
-                <Field label="E-Mail">
-                  <input type="email" name="email" required defaultValue={account?.email} className={inputClass} />
-                </Field>
-                <ConfirmButton variant="secondary" size="sm">{account ? "Einladung erneut senden" : "Konto anlegen & einladen"}</ConfirmButton>
-              </form>
             </div>
           </Card>
           <Card>

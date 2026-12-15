@@ -25,7 +25,7 @@ export function PageHeader({
       )}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold text-garde-800 sm:text-3xl">{title}</h1>
+          <h1 className="font-display text-2xl font-extrabold text-garde-700 sm:text-3xl">{title}</h1>
           {subtitle && <p className="mt-1 text-muted">{subtitle}</p>}
         </div>
         {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -46,7 +46,7 @@ export function CardHeader({ title, right, sub }: { title: ReactNode; right?: Re
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-beige-200 px-4 py-3 sm:px-5">
       <div>
-        <h2 className="font-display text-lg font-semibold text-garde-800">{title}</h2>
+        <h2 className="font-display text-lg font-bold text-garde-700">{title}</h2>
         {sub && <p className="text-sm text-muted">{sub}</p>}
       </div>
       {right}
@@ -57,7 +57,7 @@ export function CardHeader({ title, right, sub }: { title: ReactNode; right?: Re
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "gold";
 const variants: Record<Variant, string> = {
   primary: "bg-garde-700 text-white hover:bg-garde-800 shadow-sm",
-  gold: "bg-gold-500 text-garde-900 hover:bg-gold-400 shadow-sm",
+  gold: "bg-white text-garde-700 border border-garde-700 hover:bg-garde-50 shadow-sm",
   secondary: "bg-white text-garde-800 border border-beige-300 hover:bg-beige-100",
   ghost: "text-garde-700 hover:bg-garde-50",
   danger: "bg-white text-garde-700 border border-garde-100 hover:bg-garde-50",
@@ -66,7 +66,7 @@ const sizes = { sm: "px-2.5 py-1 text-sm", md: "px-4 py-2 text-sm", lg: "px-5 py
 
 export function buttonClass(variant: Variant = "primary", size: keyof typeof sizes = "md") {
   return cn(
-    "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none",
+    "inline-flex items-center justify-center gap-1.5 rounded-full font-semibold transition-colors disabled:opacity-50 disabled:pointer-events-none",
     variants[variant],
     sizes[size],
   );
@@ -146,5 +146,5 @@ export function EmptyState({ children }: { children: ReactNode }) {
 /** Wappen-ähnliches Signet (eigene, schlichte Gestaltung – kein offizielles Logo). */
 export function Crest({ className = "h-9 w-9" }: { className?: string }) {
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src="/logo.png" alt="Prinzen-Garde Köln 1906 e.V." className={cn("shrink-0 rounded-full", className)} />;
+  return <img src="/logo.png" alt="Prinzen-Garde Köln – Tanzmanagement" className={cn("shrink-0 rounded-[22%] shadow-sm ring-1 ring-white/40", className)} />;
 }

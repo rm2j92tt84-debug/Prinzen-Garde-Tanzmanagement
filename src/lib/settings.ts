@@ -18,6 +18,8 @@ export type Settings = {
   mail: MailSettings;
   /** Sonderregeln (Tiefschritte, Tanzerfahren), einzeln abschaltbar. */
   special: Special;
+  /** Geheimer Teil des Gruppen-Anmeldelinks (/beitreten/…); neu erzeugen macht den alten ungültig. */
+  joinToken: string | null;
 };
 
 export async function getSettings(): Promise<Settings> {
@@ -28,6 +30,7 @@ export async function getSettings(): Promise<Settings> {
     positionRules: mergeRules(s.positionRules),
     mail: (s.mail as MailSettings) ?? {},
     special: { ...DEFAULT_SPECIAL, ...((s.special as Partial<Special>) ?? {}) },
+    joinToken: typeof s.joinToken === "string" ? s.joinToken : null,
   };
 }
 

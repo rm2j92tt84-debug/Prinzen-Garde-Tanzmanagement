@@ -4,6 +4,7 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { createSession, hashPassword } from "@/lib/auth";
 import { audit } from "@/lib/audit";
+import { normalizePhone } from "@/lib/phone";
 import { Button, Crest, Field, inputClass, Notice } from "@/components/ui";
 
 // Muss bei jedem Aufruf frisch prüfen, ob es schon einen Admin gibt.
@@ -30,16 +31,16 @@ function codeMatches(input: string) {
 async function setup(f: FormData) {
   "use server";
   if (await hasAdmin()) redirect("/login");
-  const email = String(f.get("email") ?? "").trim().toLowerCase();
+  const phone = normalizePhone(String(f.get("phone") ?? ""));
   const pw = String(f.get("password") ?? "");
   if (!codeMatches(String(f.get("code") ?? ""))) redirect("/einrichtung?fehler=code");
-  if (!/^\S+@\S+\.\S+$/.test(email) || pw.length < 8 || pw !== f.get("password2")) redirect("/einrichtung?fehler=eingabe");
+  if (!phone || pw.length < 8 || pw !== f.get("password2")) redirect("/einrichtung?fehler=eingabe");
   const [u] = await db
     .insert(schema.users)
-    .values({ email, role: "admin", passwordHash: await hashPassword(pw) })
-    .onConflictDoUpdate({ target: schema.users.email, set: { role: "admin", passwordHash: await hashPassword(pw) } })
+    .values({ phone, role: "admin", passwordHash: await hashPassword(pw) })
+    .onConflictDoUpdate({ target: schema.users.phone, set: { role: "admin", passwordHash: await hashPassword(pw) } })
     .returning();
-  await audit(u.id, "erstes_admin_konto", "user", email);
+  await audit(u.id, "erstes_admin_konto", "user", phone);
   await createSession(u.id);
   redirect("/einstellungen");
 }
@@ -60,17 +61,17 @@ export default async function SetupPage({ searchParams }: { searchParams: Promis
           <div className="gold-rule" />
           {!configured ? (
             <div className="p-6 text-sm">
-              Auf dem Server ist kein Einrichtungscode hinterlegt. Bitte bei Vercel die Umgebungsvariable <code>SETUP_CODE</code> (mind. 12 Zeichen) setzen und neu veröffentlichen.
+              Auf dem Server ist kein Einrichtungscode hinterlegt. Bitte beim Hoster die Umgebungsvariable <code>SETUP_CODE</code> (mind. 12 Zeichen) setzen und neu veröffentlichen.
             </div>
           ) : (
             <form action={setup} className="space-y-4 p-6">
               {sp.fehler === "code" && <Notice tone="error">Der Einrichtungscode ist falsch.</Notice>}
-              {sp.fehler === "eingabe" && <Notice tone="error">Bitte gültige E-Mail angeben; Passwörter müssen übereinstimmen und mind. 8 Zeichen haben.</Notice>}
+              {sp.fehler === "eingabe" && <Notice tone="error">Bitte gültige Handynummer angeben; Passwörter müssen übereinstimmen und mind. 8 Zeichen haben.</Notice>}
               <Field label="Einrichtungscode" hint="Steht in der Datei mit den Zugangsdaten (SETUP_CODE).">
                 <input name="code" required autoComplete="off" className={inputClass} />
               </Field>
-              <Field label="Deine E-Mail">
-                <input name="email" type="email" required className={inputClass} />
+              <Field label="Deine Handynummer">
+                <input name="phone" type="tel" inputMode="tel" required placeholder="0170 1234567" className={inputClass} />
               </Field>
               <Field label="Passwort (mind. 8 Zeichen)">
                 <input name="password" type="password" minLength={8} required className={inputClass} />

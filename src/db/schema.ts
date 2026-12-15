@@ -19,9 +19,15 @@ import {
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
-  email: text("email").notNull().unique(),
+  /** Nur noch für alte Konten (Anmeldung per E-Mail); neue Konten melden sich mit der Handynummer an. */
+  email: text("email").unique(),
+  /** Handynummer im Format +49…; zusammen mit dem Passwort die Anmeldedaten. */
+  phone: text("phone").unique(),
+  /** Anzeigename für Konten ohne Tänzer (Admin, Vorstand/Korpsstab). */
+  name: text("name"),
   passwordHash: text("password_hash"),
-  role: text("role", { enum: ["admin", "dancer"] }).notNull(),
+  /** admin = volle Rechte · vorstand = Vorstand/Korpsstab, nur lesen · dancer = Tänzer */
+  role: text("role", { enum: ["admin", "vorstand", "dancer"] }).notNull(),
   /** Verknüpfung zum Tänzer-Datensatz (bei Rolle "dancer"). */
   dancerId: uuid("dancer_id").references(() => dancers.id, { onDelete: "set null" }),
   /** Einladungstoken (gehasht) – solange gesetzt, ist das Konto noch nicht aktiviert. */

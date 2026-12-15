@@ -23,6 +23,8 @@ export function DancerForm({
   eligible,
   allowedByGroup,
   submit,
+  phone,
+  accountActive,
 }: {
   action: (f: FormData) => Promise<void>;
   dances: { id: number; name: string }[];
@@ -31,6 +33,9 @@ export function DancerForm({
   /** Tänze, die eine Tanzgruppe laut Regeln tanzen kann – für die Vorauswahl. */
   allowedByGroup: Record<string, number[]>;
   submit: string;
+  /** Handynummer des Kontos (Anmeldename). */
+  phone?: string | null;
+  accountActive?: boolean;
 }) {
   const [korps, setKorps] = useState(dancer?.korps ?? "");
   const [dancesAs, setDancesAs] = useState(dancer?.dancesAs ?? "");
@@ -54,6 +59,13 @@ export function DancerForm({
         <Field label="Nachname">
           <input name="lastName" defaultValue={dancer?.lastName} required className={inputClass} />
         </Field>
+        <Field
+          label="Handynummer"
+          hint={accountActive ? "Konto ist aktiv – die Nummer ist der Anmeldename." : "Damit meldet sich die Person über den Gruppenlink an. Leer = kein Zugang."}
+        >
+          <input name="phone" type="tel" inputMode="tel" defaultValue={phone ?? ""} placeholder="0170 1234567" className={inputClass} />
+        </Field>
+        <div className="hidden sm:block" />
         <Field label="Korps">
           <select
             name="korps"

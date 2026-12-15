@@ -130,7 +130,7 @@ export function allocateDay(input: AllocInput): AllocResult {
       const open = v.positions.filter((p) => !filled.has(p));
       if (open.length && (!worst || open.length > worst.open.length)) worst = { id: d.id, open };
     }
-    if (!worst) return finish(res, dances, level, dropped);
+    if (!worst) return finish(climb(input, seed, special, dances, level, res), dances, level, dropped);
     const f = FORMATIONS[dances.find((d) => d.id === worst!.id)!.key];
     const next = level.get(worst.id)! + 1;
     if (next >= f.variants.length) dropped.set(worst.id, worst.open.map((k) => f.positions.find((p) => p.key === k)!.label));
@@ -140,13 +140,55 @@ export function allocateDay(input: AllocInput): AllocResult {
   return finish(runOnce(input, seed, special, level), dances, level, dropped);
 }
 
+/** Ist jeder Tanz in seiner aktuellen Besetzung voll? */
+function allFull(res: { assignments: AllocAssignment[] }, dances: { id: DanceId; key: string }[], level: Map<DanceId, number>) {
+  return dances.every((d) => {
+    const v = FORMATIONS[d.key].variants[level.get(d.id)!];
+    if (!v) return true;
+    const filled = new Set(res.assignments.filter((a) => a.danceId === d.id).map((a) => a.position));
+    return v.positions.every((p) => filled.has(p));
+  });
+}
+
+/**
+ * Nach dem Verkleinern wieder hochtasten: Konnte ein Tanz nur wegen der Reihenfolge nicht größer werden
+ * (z. B. bei Tageslimit), wird die nächstgrößere Besetzung erneut versucht – so tanzen immer so viele wie möglich.
+ */
+function climb(
+  input: AllocInput,
+  seed: number,
+  special: Special,
+  dances: { id: DanceId; key: string }[],
+  level: Map<DanceId, number>,
+  best: Omit<AllocResult, "shortages" | "sizes">,
+) {
+  for (let improved = true, guard = 0; improved && guard < 20; guard++) {
+    improved = false;
+    for (const d of dances) {
+      const cur = level.get(d.id)!;
+      if (cur === 0) continue;
+      const trial = new Map(level).set(d.id, cur - 1);
+      for (let k = 0; k < 3; k++) {
+        const res = runOnce(input, seed + k * 7919, special, trial);
+        if (allFull(res, dances, trial)) {
+          level.set(d.id, cur - 1);
+          best = res;
+          improved = true;
+          break;
+        }
+      }
+    }
+  }
+  return best;
+}
+
 function finish(
   res: Omit<AllocResult, "shortages" | "sizes">,
   dances: { id: DanceId; key: string }[],
   level: Map<DanceId, number>,
   dropped: Map<DanceId, string[]>,
 ): AllocResult {
-  const shortages: AllocShortage[] = [...dropped].map(([danceId, positions]) => ({
+  const shortages: AllocShortage[] = [...dropped].filter(([danceId]) => !FORMATIONS[dances.find((d) => d.id === danceId)!.key].variants[level.get(danceId)!]).map(([danceId, positions]) => ({
     danceId,
     dropped: true,
     missing: positions.length,
@@ -317,4 +359,39 @@ function runOnce(input: AllocInput, seed: number, special: Special, level: Map<D
   const dayLoad: Record<DancerId, number> = {};
   for (const a of taken.values()) dayLoad[a.dancerId] = (dayLoad[a.dancerId] ?? 0) + 1;
   return { assignments: [...taken.values()], dayLoad, seed, warnings };
+}
+
+/**
+ * Warum ist ein Tanz nicht größer besetzt? Prüft für die nächstgrößere Besetzung,
+ * welche Gruppe/Fähigkeit unter den Anwesenden fehlt (Zählung, für die Anzeige).
+ */
+export function explainSize(
+  danceKey: string,
+  danceId: DanceId,
+  currentSize: number,
+  dancers: Pick<AllocDancer, "group" | "eligible" | "erfahren" | "tiefschritt">[],
+  rules: AllocInput["rules"],
+  special: Special,
+): { nextSize: number; missing: string[] } | null {
+  const f = FORMATIONS[danceKey];
+  if (!f) return null;
+  const bigger = [...f.variants].reverse().find((v) => v.size > currentSize);
+  if (!bigger) return null;
+  const missing: string[] = [];
+  const able = dancers.filter((d) => d.eligible.includes(danceId) && d.group);
+  for (const role of f.roles) {
+    const slots = bigger.positions.map((k) => f.positions.find((p) => p.key === k)!).filter((p) => p.role === role.key);
+    if (!slots.length) continue;
+    const allowed = rules[danceKey]?.[role.key] ?? [];
+    const fit = able.filter((d) => allowed.includes(d.group!));
+    const groupNames = allowed.map((g) => (g === "fk_goldhelm" ? "Fußkorps" : g === "fk_dreispitz" ? "Dreispitz" : g === "reiterkorps" ? "Reiterkorps" : "Suite")).join("/");
+    if (fit.length < slots.length) missing.push(`${groupNames}: ${fit.length} von ${slots.length} anwesend`);
+    const lead = slots.filter((p) => needsErfahren(danceKey, bigger, p.key, special)).length;
+    const leadFit = fit.filter((d) => d.erfahren).length;
+    if (lead && leadFit < lead) missing.push(`Tanzerfahrene ${groupNames}: ${leadFit} von ${lead}`);
+    const deep = special.tiefschritt ? slots.filter((p) => p.tiefschritt).length : 0;
+    const deepFit = fit.filter((d) => d.tiefschritt).length;
+    if (deep && deepFit < deep) missing.push(`Tiefschritte: ${deepFit} von ${deep}`);
+  }
+  return { nextSize: bigger.size, missing };
 }

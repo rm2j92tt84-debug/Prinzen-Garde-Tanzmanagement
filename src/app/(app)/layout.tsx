@@ -8,17 +8,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   await requireUser();
   return (
     <div className="min-h-dvh">
-      <header className="sticky top-0 z-20 bg-garde-800 shadow-md">
+      <header className="sticky top-0 z-20 bg-garde-700 shadow-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 pt-3 sm:px-6">
           <Link href="/einteilung" className="flex items-center gap-3">
             <Crest />
             <div className="leading-tight">
               <div className="font-display text-base font-bold text-white sm:text-lg">Prinzen-Garde Köln</div>
-              <div className="text-xs tracking-wide text-gold-300 uppercase">Tanzmanagement</div>
+              <div className="text-xs font-semibold tracking-wide text-white/85 uppercase">Tanzmanagement</div>
             </div>
           </Link>
           <form action={logout}>
-            <button className="rounded-lg border border-garde-600 px-3 py-1.5 text-sm text-beige-100 hover:bg-garde-700">Abmelden</button>
+            <button className="rounded-full border border-white/60 px-3 py-1.5 text-sm font-semibold text-white hover:bg-white/15">Abmelden</button>
           </form>
         </div>
         <div className="mx-auto mt-2 max-w-5xl">

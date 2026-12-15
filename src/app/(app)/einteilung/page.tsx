@@ -11,9 +11,9 @@ import { ConfirmButton } from "@/components/confirm-button";
 import { Card, EmptyState, LinkButton, inputClass, cn } from "@/components/ui";
 import { Stage, groupDot, type StageSeat } from "@/components/stage";
 import { FORMATIONS, GROUPS, KORPS, activeVariant, effectiveGroup, positionOf, type Group } from "@/lib/formations";
-import { needsErfahren } from "@/lib/allocation/engine";
+import { explainSize, needsErfahren } from "@/lib/allocation/engine";
 import { getSettings } from "@/lib/settings";
-import { clearPosition, setPosition } from "../actions";
+import { clearPosition, discardEdits, saveEdits, setPosition } from "../actions";
 
 const shortName = (n: string) => n.replace("Tanz der ", "");
 const short = (d: { firstName: string; lastName: string }) => `${d.firstName} ${d.lastName.charAt(0)}.`;
@@ -23,7 +23,7 @@ type Member = { dancerId: string; position: string | null; manual?: boolean };
 export default async function AssignmentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tag?: string; tanz?: string; pos?: string; msg?: string; tone?: string }>;
+  searchParams: Promise<{ tag?: string; tanz?: string; pos?: string; edit?: string; msg?: string; tone?: string }>;
 }) {
   const user = await requireUser();
   const isAdmin = user.role === "admin";
@@ -44,19 +44,27 @@ export default async function AssignmentPage({
   const day = days.find((d) => d.id === sp.tag) ?? days.find((d) => d.date >= today) ?? days[days.length - 1];
   const dance = dances.find((d) => d.key === sp.tanz) ?? dances[0];
   const formation = FORMATIONS[dance.key];
-  const self = `/einteilung?tag=${day.id}&tanz=${dance.key}`;
+  const edit = isAdmin && sp.edit === "1";
+  const editQ = edit ? "&edit=1" : "";
+  const self = `/einteilung?tag=${day.id}&tanz=${dance.key}${editQ}`;
   const loaded = (await loadDay(day.id))!;
   const parade = loaded.parades[0];
 
-  // Admin sieht den aktuellen Stand, Tänzer den zuletzt veröffentlichten.
+  // Admin sieht den aktuellen Arbeitsstand, alle anderen den zuletzt veröffentlichten.
   let all: Member[] | null = null;
   let allDances: { danceId: number; dancerId: string; position: string | null }[] = [];
+  const [pub] = await db.select().from(schema.publications).where(eq(schema.publications.dayId, day.id)).orderBy(desc(schema.publications.version)).limit(1);
+  const published = pub?.snapshot as Snapshot | undefined;
+  // Ungespeicherte Änderungen = Unterschied zwischen Arbeitsstand und letzter Veröffentlichung
+  const keyOf = (a: { danceId: number; dancerId: string; position?: string | null }) => `${a.danceId}|${a.position}|${a.dancerId}`;
+  const pubKeys = new Set((published?.parades ?? []).flatMap((p) => p.assignments).map(keyOf));
+  const liveKeys = new Set(parade.assignments.map(keyOf));
+  const pending = isAdmin && published ? [...liveKeys].filter((k) => !pubKeys.has(k)).length + [...pubKeys].filter((k) => !liveKeys.has(k)).length : 0;
   if (isAdmin) {
     allDances = parade.assignments.map((a) => ({ danceId: a.danceId, dancerId: a.dancerId, position: a.position }));
     all = parade.assignments.filter((a) => a.danceId === dance.id).map((a) => ({ dancerId: a.dancerId, position: a.position, manual: a.source === "manual" }));
   } else {
-    const [pub] = await db.select().from(schema.publications).where(eq(schema.publications.dayId, day.id)).orderBy(desc(schema.publications.version)).limit(1);
-    const snap = pub?.snapshot as Snapshot | undefined;
+    const snap = published;
     if (snap) {
       allDances = snap.parades.flatMap((p) => p.assignments).map((a) => ({ ...a, position: a.position ?? null }));
       all = allDances.filter((a) => a.danceId === dance.id).map((a) => ({ dancerId: a.dancerId, position: a.position }));
@@ -90,8 +98,19 @@ export default async function AssignmentPage({
   const filled = seats.filter((s) => s.name).length;
   const legacy = (all ?? []).filter((m) => !m.position); // Veröffentlichung vor Einführung der Formationen
 
+  /* ---------- Admin: Warum ist der Tanz nicht größer? ---------- */
+  let why: { nextSize: number; missing: string[] } | null = null;
+  if (isAdmin && formation && parade.present.length && (variant?.size ?? 0) < formation.variants[0].size) {
+    const eligAll = await db.select().from(schema.dancerDances).where(inArray(schema.dancerDances.dancerId, parade.present));
+    const present = parade.present
+      .map((id) => person.get(id))
+      .filter((d) => d?.active)
+      .map((d) => ({ group: effectiveGroup(d!.korps, d!.dancesAs), eligible: eligAll.filter((e) => e.dancerId === d!.id).map((e) => e.danceId), erfahren: d!.erfahren, tiefschritt: d!.tiefschritt }));
+    why = explainSize(dance.key, dance.id, variant?.size ?? 0, present, positionRules, special);
+  }
+
   /* ---------- Admin: ausgewählte Position bearbeiten ---------- */
-  const selected = isAdmin ? positionOf(dance.key, sp.pos) : undefined;
+  const selected = edit ? positionOf(dance.key, sp.pos) : undefined;
   let editor: React.ReactNode = null;
   if (selected && all) {
     const allowed = positionRules[dance.key]?.[selected.role] ?? [];
@@ -163,10 +182,16 @@ export default async function AssignmentPage({
     <>
       <PushHint />
       <Flash sp={sp} />
+      {isAdmin && !edit && pending > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
+          <span>Für diesen Tag gibt es {pending} ungespeicherte Änderung{pending > 1 ? "en" : ""} – die Tänzer sehen noch die alte Einteilung.</span>
+          <LinkButton href={`${self}&edit=1`} size="sm">Weiter bearbeiten</LinkButton>
+        </div>
+      )}
       <DaySwitcher
         days={days.map((d) => ({ id: d.id, label: `${formatDate(d.date, { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" })}${d.title ? ` · ${d.title}` : ""}` }))}
         current={day.id}
-        extra={`&tanz=${dance.key}`}
+        extra={`&tanz=${dance.key}${editQ}`}
       />
 
       {/* Die fünf Tänze */}
@@ -174,7 +199,7 @@ export default async function AssignmentPage({
         {dances.map((d, i) => (
           <Link
             key={d.id}
-            href={`/einteilung?tag=${day.id}&tanz=${d.key}`}
+            href={`/einteilung?tag=${day.id}&tanz=${d.key}${editQ}`}
             className={cn(
               "relative rounded-xl border px-1 py-3 text-center text-xs font-semibold transition-colors sm:col-span-1 sm:text-sm",
               i < 3 ? "col-span-2" : "col-span-3",
@@ -214,16 +239,30 @@ export default async function AssignmentPage({
             <h1 className="font-display text-xl font-bold text-garde-800">{dance.name}</h1>
             <p className="text-sm text-muted">{formatDate(day.date)}{formation && ` · ${formation.description}`}</p>
           </div>
-          {all && <span className="text-sm text-muted">{filled} Tänzer{isAdmin && missing ? ` · ${missing} Pflichtplätze frei` : ""}</span>}
+          <div className="flex items-center gap-3">
+            {all && <span className="text-sm text-muted">{filled} Tänzer{isAdmin && missing ? ` · ${missing} Pflichtplätze frei` : ""}</span>}
+            {isAdmin && all && !edit && (
+              <LinkButton href={`${self}&edit=1`} size="sm">✎ Bearbeiten</LinkButton>
+            )}
+          </div>
         </div>
         {!all ? (
           <EmptyState>Die Einteilung für diesen Tag folgt.</EmptyState>
         ) : (
           <div className="space-y-3 p-3 sm:p-5">
-            {formation && <Stage formation={formation} seats={seats} me={user.dancerId} linkFor={isAdmin ? (k) => `${self}&pos=${k}#bearbeiten` : undefined} selected={selected?.key} />}
+            {formation && <Stage formation={formation} seats={seats} me={user.dancerId} linkFor={edit ? (k) => `${self}&pos=${k}#bearbeiten` : undefined} selected={selected?.key} />}
             {formation && !variant && legacy.length === 0 && (
               <p className="rounded-lg bg-garde-50 px-3 py-2 text-sm text-garde-800">
                 Dieser Tanz ist an diesem Tag nicht besetzt – es sind nicht genug passende Tänzer für eine erlaubte Besetzung da.
+              </p>
+            )}
+            {why && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm">
+                <strong>Warum nicht {why.nextSize} Tänzer?</strong>{" "}
+                {why.missing.length
+                  ? `Für die nächstgrößere Besetzung fehlt: ${why.missing.join(" · ")}.`
+                  : "Genug Personen sind da, aber sie lassen sich nicht regelkonform auf alle Plätze verteilen (z. B. Führungs- oder Tiefschritt-Plätze, Höchstzahl pro Tag oder Konflikte mit anderen Tänzen)."}
+                {" "}Tipp: Unter Tänzer verwalten „Tanzerfahren“, „Tiefschritte“ und die Tanzberechtigungen prüfen.
               </p>
             )}
             {legacy.length > 0 && (
@@ -243,10 +282,33 @@ export default async function AssignmentPage({
         )}
       </Card>
       {editor}
-      {isAdmin && all && (
-        <p className="mt-3 text-xs text-muted">
-          Auf eine Position tippen, um sie zu besetzen oder zu tauschen. Gestrichelte Plätze sind frei bzw. werden nur bei genug Tänzern besetzt. Änderungen werden sofort veröffentlicht; betroffene Tänzer erhalten eine Push-Nachricht.
+      {edit && all && (
+        <p className="mt-3 mb-24 text-xs text-muted">
+          Auf eine Position tippen, um sie zu besetzen oder zu tauschen. Gestrichelte Plätze sind frei bzw. werden nur bei genug Tänzern besetzt.
+          Deine Änderungen werden gesammelt und erst mit „Speichern &amp; benachrichtigen“ veröffentlicht – dann bekommen nur die betroffenen Tänzer eine Push-Nachricht.
         </p>
+      )}
+      {edit && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t-4 border-garde-700 bg-white/95 px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.12)] backdrop-blur">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2">
+            <div className="text-sm">
+              <span className="font-bold text-garde-700 uppercase">Bearbeitungsmodus</span>
+              <span className="ml-2 text-muted">{pending ? `${pending} ungespeicherte Änderung${pending > 1 ? "en" : ""}` : "noch keine Änderungen"}</span>
+            </div>
+            <div className="flex gap-2">
+              <form action={discardEdits.bind(null, day.id)}>
+                <input type="hidden" name="returnTo" value={self} />
+                <ConfirmButton variant="secondary" size="sm" confirm={pending ? "Alle ungespeicherten Änderungen verwerfen?" : undefined}>
+                  {pending ? "Verwerfen" : "Beenden"}
+                </ConfirmButton>
+              </form>
+              <form action={saveEdits.bind(null, day.id)}>
+                <input type="hidden" name="returnTo" value={self} />
+                <ConfirmButton size="sm" disabled={!pending && !!published}>Speichern &amp; benachrichtigen</ConfirmButton>
+              </form>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

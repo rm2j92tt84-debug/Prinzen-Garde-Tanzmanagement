@@ -1,25 +1,27 @@
 @import "tailwindcss";
 
 @theme {
-  --color-garde-50: #fdf3f3;
-  --color-garde-100: #f9dcdc;
-  --color-garde-600: #b3191e;
-  --color-garde-700: #96141a;
-  --color-garde-800: #7a1015;
-  --color-garde-900: #5c0c10;
-  --color-gold-300: #ead9a7;
-  --color-gold-400: #d9bd72;
+  /* Farben der Website prinzen-garde.de: Rot #ea1515, Dunkelbraun #220e10, Creme #f7f5e7 / #e8e5ce */
+  --color-garde-50: #fdeeee;
+  --color-garde-100: #facfcf;
+  --color-garde-600: #ed331c;
+  --color-garde-700: #ea1515;
+  --color-garde-800: #c81010;
+  --color-garde-900: #220e10;
+  --color-gold-300: #eadaa6;
+  --color-gold-400: #d9c27a;
   --color-gold-500: #c5a24a;
-  --color-gold-600: #a8862f;
-  --color-beige-50: #fcf9f3;
-  --color-beige-100: #f6efe3;
-  --color-beige-200: #ece0cb;
-  --color-beige-300: #dccbad;
-  --color-ink: #2a1d16;
-  --color-muted: #7a6a5c;
+  --color-gold-600: #8a7a3a;
+  --color-beige-50: #fbfaf3;
+  --color-beige-100: #f7f5e7;
+  --color-beige-200: #e8e5ce;
+  --color-beige-300: #d6d1b0;
+  --color-ink: #141412;
+  --color-muted: #6b6658;
 
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-playfair), ui-serif, Georgia, serif;
+  /* Schrift der Website: Open Sans, Überschriften fett */
+  --font-sans: var(--font-open-sans), Helvetica, Arial, sans-serif;
+  --font-display: var(--font-open-sans), Helvetica, Arial, sans-serif;
 }
 
 body {
@@ -27,13 +29,19 @@ body {
   color: var(--color-ink);
 }
 
-/* Feine Goldlinie als traditionsbewusstes Gestaltungselement */
+/* Abschlusslinie unter dem Kopf: Dunkelbraun wie der Fuß der Website, mit feinem Goldstreifen */
 .gold-rule {
-  height: 3px;
-  background: linear-gradient(90deg, var(--color-gold-500), var(--color-gold-300) 50%, var(--color-gold-500));
+  height: 4px;
+  background: linear-gradient(var(--color-garde-900) 0 3px, var(--color-gold-400) 3px);
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-gold-500);
+  outline: 2px solid var(--color-garde-700);
   outline-offset: 2px;
+}
+
+/* Wie auf der Website: Hauptüberschriften fett und in Großbuchstaben */
+h1.font-display {
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
 }
