@@ -7,4 +7,12 @@ runConfig:
   cpu: 1
   memoryMiB: 512
 
-# Umgebungsvariablen (z. B. APP_URL) folgen, sobald die Adresse feststeht.
+env:
+  # Öffentliche Adresse (Links, Absenderangabe für Push)
+  - variable: APP_URL
+    value: https://pg-tanzmanagement--pg-tanzmanagement-41f53.europe-west4.hosted.app
+  # VORÜBERGEHEND für den Live-Test vor dem Umzug (nur Prüfsumme, der Code steht nicht im Projekt) – wird danach entfernt
+  - variable: TESTMODUS_SHA256
+    value: "ef62ea0b510dbd77f6289650ce629316446f283e77e7c8d87d0e9103b8b3e16c"
+    availability:
+      - RUNTIME
