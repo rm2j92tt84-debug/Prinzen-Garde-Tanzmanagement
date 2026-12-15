@@ -57,7 +57,7 @@ export default async function JoinPage({
   async function checkPhone(f: FormData) {
     "use server";
     if (!(await validToken(token))) redirect(base);
-    if (await tooManyAttempts("beitreten")) redirect(`${base}?fehler=zuviele`);
+    if (await tooManyAttempts("beitreten", 60)) redirect(`${base}?fehler=zuviele`);
     const phone = normalizePhone(String(f.get("phone") ?? ""));
     if (!phone) redirect(`${base}?fehler=ungueltig`);
     if (await pendingAccount(phone)) redirect(`${base}?nr=${encodeURIComponent(phone)}`);

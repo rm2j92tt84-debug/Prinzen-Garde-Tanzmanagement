@@ -22,8 +22,10 @@ type Tone = "success" | "error" | "warn";
 function back(path: string, msg?: string, tone: Tone = "success"): never {
   revalidatePath("/", "layout");
   if (!msg) redirect(path);
-  const sep = path.includes("?") ? "&" : "?";
-  redirect(`${path}${sep}msg=${encodeURIComponent(msg)}&tone=${tone}`);
+  // Sprungziel (#…) muss hinter den Parametern stehen, sonst kommt die Meldung nicht an
+  const [base, hash] = path.split("#");
+  const sep = base.includes("?") ? "&" : "?";
+  redirect(`${base}${sep}msg=${encodeURIComponent(msg)}&tone=${tone}${hash ? `#${hash}` : ""}`);
 }
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
