@@ -36,6 +36,20 @@
       "when": 1797362452468,
       "tag": "0004_telefon",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797364382249,
+      "tag": "0005_datenschutz",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797364767717,
+      "tag": "0006_abmeldungen",
+      "breakpoints": true
     }
   ]
 }

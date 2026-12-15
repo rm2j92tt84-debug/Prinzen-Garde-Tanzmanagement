@@ -7,6 +7,7 @@ type Item = { href: string; title: string; text: string; icon: string; primary?:
 const ALL: Item[] = [
   { href: "/einstellungen/profil", title: "Meine Daten", text: "Was du tanzt, Benachrichtigungen, Passwort", icon: "👤" },
   { href: "/einstellungen/statistik", title: "Tanzstatistik", text: "Wer wie oft welchen Tanz getanzt hat", icon: "📊" },
+  { href: "/einstellungen/datenschutz", title: "Datenschutz", text: "Hinweise, eigene Daten herunterladen, Einwilligung, Konto löschen", icon: "🔒" },
 ];
 
 const ADMIN: Item[] = [

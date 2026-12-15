@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { KORPS } from "@/lib/formations";
 import { requireAdmin } from "@/lib/auth";
@@ -42,6 +42,11 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
       .where(eq(schema.dancers.active, true))
       .orderBy(asc(schema.dancers.lastName), asc(schema.dancers.firstName))
   ).map((d) => ({ ...d, role: d.korps && d.korps in KORPS ? KORPS[d.korps as keyof typeof KORPS] : "Ohne Korps" }));
+  const absent = await db
+    .select({ firstName: schema.dancers.firstName, lastName: schema.dancers.lastName, note: schema.absenceReports.note })
+    .from(schema.absenceReports)
+    .innerJoin(schema.dancers, eq(schema.dancers.id, schema.absenceReports.dancerId))
+    .where(and(eq(schema.absenceReports.dayId, day.id), isNull(schema.absenceReports.handledAt)));
   const hasExisting = loaded.parades.some((p) => p.assignments.length > 0);
 
   return (
@@ -55,6 +60,13 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
           current={day.id}
         />
       </div>
+      {absent.length > 0 && (
+        <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
+          <strong>Abgemeldet für diesen Tag:</strong>{" "}
+          {absent.map((a) => `${a.firstName} ${a.lastName}${a.note ? ` („${a.note}“)` : ""}`).join(", ")}
+          <div className="text-muted">Bitte nicht als anwesend markieren, falls sie in der Liste auftauchen.</div>
+        </div>
+      )}
       <AttendanceEditor
         key={day.id}
         dancers={dancers}

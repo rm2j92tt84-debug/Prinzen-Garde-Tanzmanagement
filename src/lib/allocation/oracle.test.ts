@@ -68,3 +68,19 @@ it("Begründung: zu wenige Tanzerfahrene für den größeren Gardetanz", async (
   expect(r?.nextSize).toBe(8);
   expect(r?.missing.join()).toContain("Tanzerfahrene");
 });
+
+it("Nachmeldung: bei einer Absage bleibt die übrige Einteilung erhalten", () => {
+  const ds: AllocDancer[] = [
+    ...Array.from({ length: 10 }, (_, i) => ({ id: `rk${i}`, group: "reiterkorps" as Group, eligible: [1, 2, 4] })),
+    ...Array.from({ length: 30 }, (_, i) => ({ id: `fk${i}`, group: "fk_goldhelm" as Group, eligible: [1, 2, 3, 4, 5], erfahren: i < 14, tiefschritt: i < 8 })),
+    ...Array.from({ length: 3 }, (_, i) => ({ id: `ds${i}`, group: "fk_dreispitz" as Group, eligible: [2] })),
+  ];
+  const first = allocateDay({ dances: DANCES, dancers: ds, present: ds.map((d) => d.id), rules, seed: 11 });
+  const leaving = first.assignments[0].dancerId;
+  const second = allocateDay({ dances: DANCES, dancers: ds, present: ds.map((d) => d.id).filter((id) => id !== leaving), rules, seed: 99, previous: first.assignments });
+  const before = new Set(first.assignments.map((a) => `${a.danceId}|${a.position}|${a.dancerId}`));
+  const changed = second.assignments.filter((a) => !before.has(`${a.danceId}|${a.position}|${a.dancerId}`));
+  const lost = first.assignments.filter((a) => a.dancerId === leaving).length;
+  // Nur die frei gewordenen Plätze werden neu besetzt (plus höchstens kleine Folgeänderungen)
+  expect(changed.length).toBeLessThanOrEqual(lost * 2);
+});

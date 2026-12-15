@@ -141,8 +141,8 @@ export function DancerForm({
         <Field label="Max. Tänze pro Aufzugstag" hint="Optional. Leer = keine Begrenzung">
           <input type="number" min={1} max={5} name="maxDancesPerParade" defaultValue={dancer?.maxDancesPerParade ?? ""} className={inputClass} />
         </Field>
-        <Field label="Besondere Einschränkungen">
-          <input name="restrictions" defaultValue={dancer?.restrictions ?? ""} className={inputClass} placeholder="z. B. verletzt bis 15.01." />
+        <Field label="Organisatorische Notiz" hint="Keine Gesundheitsangaben eintragen (Datenschutz).">
+          <input name="restrictions" defaultValue={dancer?.restrictions ?? ""} maxLength={120} className={inputClass} placeholder="z. B. nicht verfügbar bis 15.01." />
         </Field>
       </div>
       {dancer && (

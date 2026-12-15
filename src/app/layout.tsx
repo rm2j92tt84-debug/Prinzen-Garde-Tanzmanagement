@@ -8,6 +8,9 @@ export const metadata: Metadata = {
   title: "Prinzen-Garde Köln – Tanzmanagement",
   description: "Tanzeinteilung für die Aufzugstage",
   applicationName: "PG Tanz",
+  robots: { index: false, follow: false, nocache: true },
+  referrer: "no-referrer",
+  formatDetection: { telephone: false },
   appleWebApp: { capable: true, title: "PG Tanz", statusBarStyle: "default" },
 };
 

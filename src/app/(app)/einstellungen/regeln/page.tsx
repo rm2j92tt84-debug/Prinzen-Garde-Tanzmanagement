@@ -7,7 +7,8 @@ import { getSettings } from "@/lib/settings";
 import { Flash } from "@/components/flash";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Badge, Card, CardHeader, Field, inputClass, PageHeader, cn } from "@/components/ui";
-import { createStaffAccount, removeStaffAccount, renewJoinLink, resetUserAccount, saveSettings } from "@/app/(app)/actions";
+import { createStaffAccount, removeStaffAccount, renewJoinLink, resetUserAccount, saveLegal, saveSettings } from "@/app/(app)/actions";
+import { LEGAL_FIELDS, legalComplete } from "@/lib/legal";
 import { FORMATIONS, GROUPS, GROUP_KEYS } from "@/lib/formations";
 import { JoinLinkShare } from "@/components/invite-share";
 import { formatPhone } from "@/lib/phone";
@@ -121,6 +122,24 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </form>
         </Card>
         <div className="space-y-6">
+          <Card id="verein" className={legalComplete(settings.legal) ? "" : "border-amber-400"}>
+            <CardHeader
+              title="Vereinsangaben (Impressum & Datenschutz)"
+              sub={legalComplete(settings.legal) ? "Vollständig" : "Bitte ausfüllen – erscheint im Impressum und in den Datenschutzhinweisen"}
+            />
+            <form action={saveLegal} className="grid gap-3 p-5 text-sm sm:grid-cols-2">
+              {LEGAL_FIELDS.map((f) => (
+                <Field key={f.key} label={`${f.label}${f.required ? " *" : ""}`} hint={f.hint}>
+                  <input name={f.key} defaultValue={settings.legal[f.key]} maxLength={300} className={inputClass} />
+                </Field>
+              ))}
+              <div className="flex items-end gap-3 sm:col-span-2">
+                <ConfirmButton variant="secondary" size="sm">Speichern</ConfirmButton>
+                <a href="/datenschutz" target="_blank" className="text-xs text-garde-700 underline">Datenschutzhinweise ansehen</a>
+                <a href="/impressum" target="_blank" className="text-xs text-garde-700 underline">Impressum ansehen</a>
+              </div>
+            </form>
+          </Card>
           <Card id="gruppenlink">
             <CardHeader title="Anmeldelink für die Gruppe" sub="Einmal in die WhatsApp-Gruppe schicken – alle melden sich damit selbst an" />
             <div className="space-y-3 p-5 text-sm">

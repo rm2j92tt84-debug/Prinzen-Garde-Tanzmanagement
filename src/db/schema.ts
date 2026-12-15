@@ -34,6 +34,9 @@ export const users = pgTable("users", {
   inviteTokenHash: text("invite_token_hash"),
   inviteExpiresAt: timestamp("invite_expires_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** Datenschutz: wann und welcher Fassung der Hinweise zugestimmt wurde (0 = noch nicht). */
+  privacyVersion: integer("privacy_version").notNull().default(0),
+  privacyAcceptedAt: timestamp("privacy_accepted_at", { withTimezone: true }),
 });
 
 export const authSessions = pgTable("auth_sessions", {
@@ -284,3 +287,21 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
   auth: text("auth").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Abmeldung eines Tänzers für einen Aufzugstag („Ich bin verhindert“) – ein Admin übernimmt sie in die Einteilung. */
+export const absenceReports = pgTable(
+  "absence_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    dayId: uuid("day_id")
+      .notNull()
+      .references(() => paradeDays.id, { onDelete: "cascade" }),
+    dancerId: uuid("dancer_id")
+      .notNull()
+      .references(() => dancers.id, { onDelete: "cascade" }),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    handledAt: timestamp("handled_at", { withTimezone: true }),
+  },
+  (t) => [unique("absence_unique").on(t.dayId, t.dancerId)],
+);

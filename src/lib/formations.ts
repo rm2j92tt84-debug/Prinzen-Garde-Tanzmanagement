@@ -149,7 +149,7 @@ const ends = (keys: string[]) => (keys.length ? [...new Set([keys[0], keys[keys.
 const gardetanz: Formation = {
   danceKey: "garde",
   description: "Nach vorne geöffnetes U: hinten quer Reiterkorps, an den Seiten genauso viele Fußkorps – nur 2+2, 4+4, 6+6 oder 8+8",
-  boxWidth: 9.2,
+  boxWidth: 9.6,
   roles: [
     { key: "quer", label: "Hintere Querreihe (bis 8)", defaults: ["reiterkorps"] },
     { key: "seite", label: "Seiten (je bis 4)", defaults: ["fk_goldhelm"] },

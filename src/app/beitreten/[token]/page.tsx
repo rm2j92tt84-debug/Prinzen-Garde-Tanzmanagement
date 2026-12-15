@@ -112,6 +112,9 @@ export default async function JoinPage({
           <p className="text-center text-xs text-muted">
             Schon ein Konto? <Link href="/login" className="text-garde-700 underline">Anmelden</Link>
           </p>
+          <p className="text-center text-xs text-muted">
+            <Link href="/datenschutz" className="underline">Datenschutz</Link> · <Link href="/impressum" className="underline">Impressum</Link>
+          </p>
         </form>
       )}
     </AuthShell>

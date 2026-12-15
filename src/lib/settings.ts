@@ -1,13 +1,7 @@
+import { DEFAULT_LEGAL, type Legal } from "@/lib/legal";
 import { db, schema } from "@/db";
 import { mergeRules, type PositionRules } from "@/lib/formations";
 import { DEFAULT_SPECIAL, type Special } from "@/lib/allocation/engine";
-
-export type MailSettings = {
-  /** API-Schlüssel von Brevo (E-Mail-Versanddienst). Wird nie im Klartext angezeigt. */
-  brevoApiKey?: string;
-  senderEmail?: string;
-  senderName?: string;
-};
 
 export type Settings = {
   /** Höchstzahl Tänze pro Person und Aufzugstag; null = keine Begrenzung (Standard).
@@ -15,11 +9,12 @@ export type Settings = {
   maxDancesPerDay: number | null;
   /** Welche Tanzgruppen welche Positionen tanzen dürfen. */
   positionRules: PositionRules;
-  mail: MailSettings;
   /** Sonderregeln (Tiefschritte, Tanzerfahren), einzeln abschaltbar. */
   special: Special;
   /** Geheimer Teil des Gruppen-Anmeldelinks (/beitreten/…); neu erzeugen macht den alten ungültig. */
   joinToken: string | null;
+  /** Vereinsangaben für Impressum und Datenschutzhinweise. */
+  legal: Legal;
 };
 
 export async function getSettings(): Promise<Settings> {
@@ -28,9 +23,9 @@ export async function getSettings(): Promise<Settings> {
   return {
     maxDancesPerDay: typeof s.maxDancesPerDay === "number" && s.maxDancesPerDay > 0 ? s.maxDancesPerDay : null,
     positionRules: mergeRules(s.positionRules),
-    mail: (s.mail as MailSettings) ?? {},
     special: { ...DEFAULT_SPECIAL, ...((s.special as Partial<Special>) ?? {}) },
     joinToken: typeof s.joinToken === "string" ? s.joinToken : null,
+    legal: { ...DEFAULT_LEGAL, ...((s.legal as Partial<Legal>) ?? {}) },
   };
 }
 

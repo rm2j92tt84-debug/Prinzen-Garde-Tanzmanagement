@@ -148,13 +148,29 @@ export function AttendanceEditor({
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-beige-200 px-5 py-4">
-            <span className="text-sm text-muted">{unresolved > 0 ? `${unresolved} Namen aus dem Import noch ungeklärt` : ""}</span>
+            <div className="space-y-2 text-sm">
+              {unresolved > 0 && <div className="text-muted">{unresolved} Namen aus dem Import noch ungeklärt</div>}
+              {hasExisting && (
+                <fieldset className="space-y-1">
+                  <label className="flex items-start gap-2">
+                    <input type="radio" name="mode" value="halten" defaultChecked className="mt-1 accent-garde-700" />
+                    <span>
+                      <b>Einteilung möglichst beibehalten</b> – nur Lücken durch Ab- oder Nachmeldungen füllen (empfohlen, wenige Push-Nachrichten)
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2">
+                    <input type="radio" name="mode" value="neu" className="mt-1 accent-garde-700" />
+                    <span>Komplett neu auslosen (auch manuelle Änderungen können ausgetauscht werden)</span>
+                  </label>
+                </fieldset>
+              )}
+            </div>
             <ConfirmButton
               variant="gold"
               size="lg"
               disabled={present.size === 0}
               pendingLabel="Erstelle Einteilung …"
-              confirm={`${present.size} Tänzer anwesend. Jetzt die Einteilung für diesen Aufzugstag erstellen und an alle verschicken?${hasExisting ? " Die bisherige Einteilung wird komplett neu ausgelost – auch manuelle Änderungen können dabei ausgetauscht werden." : ""}`}
+              confirm={`${present.size} Tänzer anwesend. Jetzt die Einteilung für diesen Aufzugstag ${hasExisting ? "aktualisieren" : "erstellen"} und veröffentlichen? Benachrichtigt werden nur Tänzer, deren Einteilung sich ändert.`}
             >
               Bestätigen & Einteilung erstellen
             </ConfirmButton>

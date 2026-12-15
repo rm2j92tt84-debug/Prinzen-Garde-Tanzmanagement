@@ -104,7 +104,7 @@ export type RunResult = { shortages: AllocShortage[]; warnings: string[]; seed: 
  * Es wird immer komplett neu eingeteilt: manuelle Änderungen gelten nur bis zur nächsten Auslosung
  * und können dabei wieder ausgetauscht werden.
  */
-export async function runAllocation(dayId: string, userId: string): Promise<RunResult> {
+export async function runAllocation(dayId: string, userId: string, opts: { keep?: boolean } = {}): Promise<RunResult> {
   const loaded = await loadDay(dayId);
   if (!loaded) throw new Error("Aufzugstag nicht gefunden");
   const parade = loaded.parades[0];
@@ -137,9 +137,9 @@ export async function runAllocation(dayId: string, userId: string): Promise<RunR
     present: parade.present.filter((id) => active.some((d) => d.id === id)),
     rules: settings.positionRules,
     special: settings.special,
-    existing: parade.assignments
-      .filter((a) => a.position)
-      .map((a) => ({ danceId: a.danceId, dancerId: a.dancerId, position: a.position!, locked: false })),
+    existing: [],
+    // „Möglichst beibehalten“: bisherige Einteilung bevorzugen, nur Lücken füllen
+    previous: opts.keep ? parade.assignments.filter((a) => a.position).map((a) => ({ danceId: a.danceId, dancerId: a.dancerId, position: a.position! })) : [],
     conflicts: conflicts.map((c) => [c.danceA, c.danceB] as [number, number]),
     defaultMaxPerDay: settings.maxDancesPerDay,
   });
@@ -293,4 +293,25 @@ export async function publishDay(dayId: string, userId: string, allowShortages: 
     inserted.map((n) => ({ notificationId: n.id, dancerId: n.dancerId, title: n.title, body: n.body, url: `/einteilung?tag=${dayId}` })),
   );
   return { ok: true as const, notified: notes.length, pushed: push.reached, version: (prev?.version ?? 0) + 1 };
+}
+
+/** Alle Tänzer, die in der zuletzt veröffentlichten Einteilung eines Tages stehen. */
+export async function publishedDancerIds(dayId: string) {
+  const [pub] = await db
+    .select({ snapshot: schema.publications.snapshot })
+    .from(schema.publications)
+    .where(eq(schema.publications.dayId, dayId))
+    .orderBy(sql`${schema.publications.version} desc`)
+    .limit(1);
+  const ids = new Set<string>();
+  (pub?.snapshot as Snapshot | undefined)?.parades.forEach((p) => p.assignments.forEach((a) => ids.add(a.dancerId)));
+  return [...ids];
+}
+
+/** Benachrichtigt die veröffentlicht eingeteilten Tänzer (z. B. Tag abgesagt oder verschoben). */
+export async function notifyDancers(dancerIds: string[], title: string, body: string, dayId: string | null, url = "/einteilung") {
+  if (!dancerIds.length) return 0;
+  const inserted = await db.insert(schema.notifications).values(dancerIds.map((dancerId) => ({ dancerId, dayId, title, body }))).returning();
+  const push = await sendPush(inserted.map((n) => ({ notificationId: n.id, dancerId: n.dancerId, title, body, url })));
+  return push.reached;
 }

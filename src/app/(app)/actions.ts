@@ -1,13 +1,15 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { and, desc, eq, gte, inArray, lte, notInArray, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, notInArray, or } from "drizzle-orm";
 import type { Snapshot } from "@/lib/published";
 import { z } from "zod";
 import { db, schema } from "@/db";
-import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, resetAccount, ROLE_LABEL } from "@/lib/auth";
+import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, resetAccount, destroySession, ROLE_LABEL } from "@/lib/auth";
+import { LEGAL_FIELDS, type Legal } from "@/lib/legal";
 import { audit } from "@/lib/audit";
-import { ensureDayParade, getDances, loadDay, markChanged, publishDay, runAllocation } from "@/lib/days";
+import { sendPushToUsers } from "@/lib/push";
+import { ensureDayParade, formatDate, getDances, loadDay, markChanged, notifyDancers, publishDay, publishedDancerIds, runAllocation } from "@/lib/days";
 import { getSettings, setSetting } from "@/lib/settings";
 import { GROUPS, GROUP_KEYS, KORPS, FORMATIONS, activeVariant, effectiveGroup, positionOf, type Group, type PositionRules } from "@/lib/formations";
 import { needsErfahren } from "@/lib/allocation/engine";
@@ -178,8 +180,14 @@ export async function confirmAttendanceAndAssign(dayId: string, f: FormData) {
       .where(and(inArray(schema.assignments.paradeId, loaded.parades.map((p) => p.id)), notInArray(schema.assignments.dancerId, ids)));
   });
   await audit(user.id, "anwesenheit_bestätigt", "parade_day", dayId, { anzahl: ids.length });
+  // Abmeldungen von Personen, die jetzt nicht mehr anwesend sind, sind damit erledigt
+  await db
+    .update(schema.absenceReports)
+    .set({ handledAt: new Date() })
+    .where(and(eq(schema.absenceReports.dayId, dayId), isNull(schema.absenceReports.handledAt), notInArray(schema.absenceReports.dancerId, ids)));
 
-  const run = await runAllocation(dayId, user.id);
+  const keep = f.get("mode") !== "neu";
+  const run = await runAllocation(dayId, user.id, { keep });
   const pub = await publishDay(dayId, user.id, true);
 
   const dances = await getDances();
@@ -230,16 +238,33 @@ export async function updateDay(dayId: string, f: FormData) {
   const user = await requireAdmin();
   const date = str(f, "date");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) back(`/einstellungen/tage/${dayId}`, "Bitte ein gültiges Datum wählen.", "error");
+  const [before] = await db.select().from(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
   await db.update(schema.paradeDays).set({ date, title: str(f, "title") || null }).where(eq(schema.paradeDays.id, dayId));
   await audit(user.id, "bearbeitet", "parade_day", dayId, { date });
-  back(`/einstellungen/tage/${dayId}`, "Gespeichert.");
+  // Verschoben, nachdem schon veröffentlicht wurde → Eingeteilte informieren
+  let info = "";
+  if (before && before.date !== date && before.publishedAt) {
+    const n = await notifyDancers(
+      await publishedDancerIds(dayId),
+      "Aufzugstag verschoben",
+      `Der Aufzugstag vom ${formatDate(before.date)} wurde auf ${formatDate(date)} verlegt. Deine Einteilung gilt für den neuen Termin.`,
+      dayId,
+      `/einteilung?tag=${dayId}`,
+    );
+    info = ` Die eingeteilten Tänzer wurden informiert (${n} per Push).`;
+  }
+  back(`/einstellungen/tage/${dayId}`, `Gespeichert.${info}`);
 }
 
 export async function deleteDay(dayId: string) {
   const user = await requireAdmin();
+  const [day] = await db.select().from(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
+  const affected = day?.publishedAt && day.date >= new Date().toISOString().slice(0, 10) ? await publishedDancerIds(dayId) : [];
   await db.delete(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
   await audit(user.id, "gelöscht", "parade_day", dayId);
-  back("/einstellungen/tage", "Aufzugstag gelöscht.");
+  // Abgesagt, obwohl schon veröffentlicht → Eingeteilte informieren (Benachrichtigung ohne Tagesbezug, da der Tag gelöscht ist)
+  const n = day ? await notifyDancers(affected, "Aufzugstag entfällt", `Der Aufzugstag am ${formatDate(day.date)}${day.title ? ` (${day.title})` : ""} entfällt. Deine Einteilung für diesen Tag ist damit hinfällig.`, null) : 0;
+  back("/einstellungen/tage", affected.length ? `Aufzugstag gelöscht. ${affected.length} eingeteilte Tänzer wurden informiert (${n} per Push).` : "Aufzugstag gelöscht.");
 }
 
 /* ================================================================== */
@@ -298,8 +323,14 @@ export async function updateDancer(dancerId: string, f: FormData) {
 
 export async function deleteDancer(dancerId: string) {
   const user = await requireAdmin();
+  // Datenschutz: das zugehörige Tänzer-Konto (Login, Geräte, Sitzungen) mit löschen – Admin-/Vorstandskonten bleiben, nur die Verknüpfung entfällt
+  const accounts = await db.select().from(schema.users).where(eq(schema.users.dancerId, dancerId));
+  for (const a of accounts) {
+    if (a.role === "dancer") await db.delete(schema.users).where(eq(schema.users.id, a.id));
+    else await db.update(schema.users).set({ dancerId: null }).where(eq(schema.users.id, a.id));
+  }
   await db.delete(schema.dancers).where(eq(schema.dancers.id, dancerId));
-  await audit(user.id, "gelöscht", "dancer", dancerId);
+  await audit(user.id, "gelöscht", "dancer", dancerId, { kontenGeloescht: accounts.filter((a) => a.role === "dancer").length });
   back("/einstellungen/taenzer", "Tänzer gelöscht.");
 }
 
@@ -509,4 +540,112 @@ export async function sendTestPush() {
   const tail = u.dancerId ? "" : " Hinweis: Dein Konto ist keinem Tänzer zugeordnet – Einteilungen bekommst du erst nach der Verknüpfung unter „Meine Daten“.";
   if (sent) return { ok: true, message: `Testnachricht an ${sent} Gerät${sent > 1 ? "e" : ""} gesendet.${errors.length ? ` (${errors.join(", ")})` : ""}${tail}` };
   return { ok: false, message: `Zustellung fehlgeschlagen (${errors.join(", ")}). Bitte Benachrichtigungen deaktivieren und erneut aktivieren.` };
+}
+
+/* ================================================================== */
+/* Datenschutz                                                         */
+/* ================================================================== */
+
+/** Einwilligung widerrufen: Push-Abos weg, abmelden; beim nächsten Anmelden wird erneut gefragt. */
+export async function withdrawConsent() {
+  const u = await requireUser();
+  await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, u.id));
+  await db.update(schema.users).set({ privacyVersion: 0, privacyAcceptedAt: null }).where(eq(schema.users.id, u.id));
+  await audit(u.id, "datenschutz_widerrufen", "user", u.id);
+  await destroySession();
+  redirect("/login?widerrufen=1");
+}
+
+/** Eigenes Konto löschen (Anmeldung, Push-Abos, Sitzungen). Die Vereinsdaten zum Tänzer pflegt weiterhin der Admin. */
+export async function deleteMyAccount(f: FormData) {
+  const u = await requireUser();
+  if (str(f, "confirm").toUpperCase() !== "LÖSCHEN") back("/einstellungen/datenschutz", "Bitte zur Bestätigung LÖSCHEN eintippen.", "error");
+  if (u.role === "admin") {
+    const admins = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.role, "admin"));
+    if (admins.length <= 1) back("/einstellungen/datenschutz", "Du bist der einzige Admin. Lege zuerst einen weiteren Admin an.", "error");
+  }
+  await audit(u.id, "konto_selbst_geloescht", "user", u.id);
+  await db.delete(schema.users).where(eq(schema.users.id, u.id));
+  await destroySession();
+  redirect("/login?geloescht=1");
+}
+
+/** Vereinsangaben für Impressum und Datenschutzhinweise speichern. */
+export async function saveLegal(f: FormData) {
+  const user = await requireAdmin();
+  const legal = Object.fromEntries(LEGAL_FIELDS.map((x) => [x.key, str(f, x.key).slice(0, 300)])) as Legal;
+  await setSetting("legal", legal);
+  await audit(user.id, "vereinsangaben", "settings", "legal");
+  back("/einstellungen/regeln#verein", "Vereinsangaben gespeichert.");
+}
+
+/* ================================================================== */
+/* Abmeldung („Ich bin verhindert“) – Rücklauf von den Tänzern          */
+/* ================================================================== */
+
+export async function reportAbsence(dayId: string, f: FormData) {
+  const user = await requireUser();
+  const path = `/einteilung?tag=${dayId}`;
+  if (!user.dancerId) back(path, "Dein Konto ist mit keinem Tänzer verknüpft.", "error");
+  const [day] = await db.select().from(schema.paradeDays).where(eq(schema.paradeDays.id, dayId));
+  if (!day || day.date < new Date().toISOString().slice(0, 10)) back(path, "Für vergangene Tage ist keine Abmeldung möglich.", "error");
+  const note = str(f, "note").slice(0, 120) || null;
+  await db
+    .insert(schema.absenceReports)
+    .values({ dayId, dancerId: user.dancerId, note })
+    .onConflictDoUpdate({ target: [schema.absenceReports.dayId, schema.absenceReports.dancerId], set: { note, createdAt: new Date(), handledAt: null } });
+  await audit(user.id, "abgemeldet", "parade_day", dayId);
+  const [me] = await db.select().from(schema.dancers).where(eq(schema.dancers.id, user.dancerId));
+  const admins = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.role, "admin"));
+  await sendPushToUsers(
+    admins.map((a) => a.id),
+    {
+      title: "Abmeldung eingegangen",
+      body: `${me ? `${me.firstName} ${me.lastName}` : "Ein Tänzer"} kann am ${formatDate(day.date, { weekday: "short", day: "numeric", month: "long" })} nicht.${note ? ` Notiz: ${note}` : ""}`,
+      url: path,
+    },
+  );
+  back(path, "Abmeldung gesendet. Die Tanzleitung wird informiert und passt die Einteilung an.");
+}
+
+export async function withdrawAbsence(dayId: string) {
+  const user = await requireUser();
+  if (user.dancerId)
+    await db
+      .delete(schema.absenceReports)
+      .where(and(eq(schema.absenceReports.dayId, dayId), eq(schema.absenceReports.dancerId, user.dancerId), isNull(schema.absenceReports.handledAt)));
+  back(`/einteilung?tag=${dayId}`, "Abmeldung zurückgenommen.");
+}
+
+/** Admin: offene Abmeldungen übernehmen – aus der Anwesenheit nehmen, Lücken füllen, Einteilung stabil halten und veröffentlichen. */
+export async function applyAbsences(dayId: string) {
+  const user = await requireAdmin();
+  const open = await db
+    .select()
+    .from(schema.absenceReports)
+    .where(and(eq(schema.absenceReports.dayId, dayId), isNull(schema.absenceReports.handledAt)));
+  const path = `/einteilung?tag=${dayId}`;
+  if (!open.length) back(path, "Keine offenen Abmeldungen.");
+  const ids = open.map((a) => a.dancerId);
+  const loaded = await loadDay(dayId);
+  if (!loaded) back("/einteilung", "Aufzugstag nicht gefunden.", "error");
+  await db.transaction(async (tx) => {
+    await tx.delete(schema.dayAttendance).where(and(eq(schema.dayAttendance.dayId, dayId), inArray(schema.dayAttendance.dancerId, ids)));
+    if (loaded.parades.length)
+      await tx.delete(schema.assignments).where(and(inArray(schema.assignments.paradeId, loaded.parades.map((p) => p.id)), inArray(schema.assignments.dancerId, ids)));
+    await tx.update(schema.absenceReports).set({ handledAt: new Date() }).where(inArray(schema.absenceReports.id, open.map((a) => a.id)));
+  });
+  await audit(user.id, "abmeldungen_uebernommen", "parade_day", dayId, { anzahl: ids.length });
+  if (!loaded.day.attendanceConfirmedAt) back(path, `${ids.length} Abmeldung(en) übernommen. Sie werden beim Import der Anwesenheit berücksichtigt.`);
+  await runAllocation(dayId, user.id, { keep: true });
+  if (!loaded.day.publishedAt) back(path, `${ids.length} Abmeldung(en) übernommen und Lücken im Entwurf gefüllt.`);
+  const pub = await publishDay(dayId, user.id, true);
+  back(path, `${ids.length} Abmeldung(en) übernommen, Lücken gefüllt und veröffentlicht. ${pub.ok ? pub.notified : 0} betroffene Tänzer benachrichtigt.`);
+}
+
+/** Admin: Abmeldung zur Kenntnis nehmen, ohne die Einteilung zu ändern. */
+export async function dismissAbsence(id: string, dayId: string) {
+  await requireAdmin();
+  await db.update(schema.absenceReports).set({ handledAt: new Date() }).where(eq(schema.absenceReports.id, id));
+  back(`/einteilung?tag=${dayId}`, "Abmeldung als erledigt markiert.");
 }

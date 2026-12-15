@@ -1,11 +1,16 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
+import { PRIVACY_VERSION } from "@/lib/legal";
+import { LegalLinks } from "@/components/legal-shell";
 import { Crest } from "@/components/ui";
 import { NavLinks } from "@/components/nav";
 import { logout } from "../login/actions";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  await requireUser();
+  const user = await requireUser();
+  // Ohne Zustimmung zu den aktuellen Datenschutzhinweisen geht es nicht weiter.
+  if (user.privacyVersion < PRIVACY_VERSION) redirect("/zustimmung");
   return (
     <div className="min-h-dvh">
       <header className="sticky top-0 z-20 bg-garde-700 shadow-md">
@@ -32,6 +37,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="gold-rule" />
       </header>
       <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
+      <footer className="pb-8 text-muted">
+        <LegalLinks />
+      </footer>
     </div>
   );
 }

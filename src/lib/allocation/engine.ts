@@ -57,6 +57,8 @@ export interface AllocInput {
   special?: Partial<Special>;
   /** Bestehende Einträge – nur gesperrte bleiben erhalten. */
   existing?: AllocAssignment[];
+  /** Bisherige Einteilung: wird möglichst beibehalten (nur Lücken füllen), damit Nachmeldungen nicht alles umwerfen. */
+  previous?: { danceId: DanceId; dancerId: DancerId; position: string }[];
   conflicts?: [DanceId, DanceId][];
   /** Höchstzahl Tänze pro Person und Tag; leer = keine Begrenzung. */
   defaultMaxPerDay?: number | null;
@@ -279,11 +281,18 @@ function runOnce(input: AllocInput, seed: number, special: Special, level: Map<D
     return (d.seasonAssignments ?? 0) / Math.max(1, d.seasonDaysPresent ?? 0);
   };
   const maxSeasonRate = Math.max(1e-9, ...input.dancers.map((d) => seasonRate(d.id)));
+  const prevExact = new Set((input.previous ?? []).map((a) => `${a.danceId}|${a.position}|${a.dancerId}`));
+  const prevSlot = new Map((input.previous ?? []).map((a) => [`${a.danceId}|${a.dancerId}`, a.position]));
+  const keep = (a: { danceId: DanceId; dancerId: DancerId; position: string }) => prevExact.has(`${a.danceId}|${a.position}|${a.dancerId}`);
   const cost = (id: DancerId, s: Slot) => {
     const d = dancers.get(id)!;
+    // Stabilität: wer schon so eingeteilt war, bleibt bevorzugt dort.
+    // Hatte die Person einen anderen, noch vorhandenen Platz in diesem Tanz, soll sie dort bleiben statt aufzurücken.
+    const ps = prevSlot.get(`${s.danceId}|${id}`);
+    const stay = ps === s.pos.key ? -1000 : ps && variantOf(s.danceId)?.positions.includes(ps) ? 300 : ps ? -400 : 0;
     // Wer eine knappe Fähigkeit hat, wird für normale Plätze etwas geschont.
     const spare = (!s.erfahren && d.erfahren ? 8 : 0) + (!s.pos.tiefschritt && d.tiefschritt ? 8 : 0);
-    return W_DAY * load(id) + (W_SEASON * seasonRate(id)) / maxSeasonRate + spare + NOISE * rand();
+    return stay + W_DAY * load(id) + (W_SEASON * seasonRate(id)) / maxSeasonRate + spare + NOISE * rand();
   };
 
   const open: Slot[] = [];
@@ -337,7 +346,7 @@ function runOnce(input: AllocInput, seed: number, special: Special, level: Map<D
   /* ---------- 4. Nachbessern: Einsätze von Viel- zu Wenigtänzern verschieben ---------- */
   for (let iter = 0; iter < 500; iter++) {
     let improved = false;
-    const movable = [...taken.values()].filter((a) => !a.locked);
+    const movable = [...taken.values()].filter((a) => !a.locked && !keep(a));
     movable.sort((x, y) => load(y.dancerId) - load(x.dancerId) || rand() - 0.5);
     for (const a of movable) {
       const s = slotFor(a.danceId, a.position)!;

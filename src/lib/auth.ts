@@ -18,6 +18,7 @@ export type CurrentUser = {
   name: string | null;
   role: Role;
   dancerId: string | null;
+  privacyVersion: number;
 };
 
 export const ROLE_LABEL: Record<Role, string> = { admin: "Admin", vorstand: "Vorstand/Korpsstab", dancer: "Tänzer" };
@@ -53,6 +54,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       name: schema.users.name,
       role: schema.users.role,
       dancerId: schema.users.dancerId,
+      privacyVersion: schema.users.privacyVersion,
     })
     .from(schema.authSessions)
     .innerJoin(schema.users, eq(schema.users.id, schema.authSessions.userId))

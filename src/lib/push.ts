@@ -67,3 +67,22 @@ export async function sendPush(messages: PushMessage[]) {
   );
   return { reached, failed };
 }
+
+/** Push an bestimmte Konten (z. B. Admins bei neuer Abmeldung) – ohne Eintrag in den Tänzer-Benachrichtigungen. */
+export async function sendPushToUsers(userIds: string[], msg: { title: string; body: string; url: string }) {
+  if (!userIds.length || !configure()) return 0;
+  const subs = await db.select().from(schema.pushSubscriptions).where(inArray(schema.pushSubscriptions.userId, userIds));
+  let ok = 0;
+  await Promise.all(
+    subs.map(async (s) => {
+      try {
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(msg), { TTL: 60 * 60 * 24, urgency: "high" });
+        ok++;
+      } catch (e) {
+        const code = (e as { statusCode?: number }).statusCode;
+        if (code === 404 || code === 410) await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, s.id));
+      }
+    }),
+  );
+  return ok;
+}

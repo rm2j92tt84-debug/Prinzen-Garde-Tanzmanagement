@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { formatDate, getDances, loadDay } from "@/lib/days";
@@ -13,7 +13,7 @@ import { Stage, groupDot, type StageSeat } from "@/components/stage";
 import { FORMATIONS, GROUPS, KORPS, activeVariant, effectiveGroup, positionOf, type Group } from "@/lib/formations";
 import { explainSize, needsErfahren } from "@/lib/allocation/engine";
 import { getSettings } from "@/lib/settings";
-import { clearPosition, discardEdits, saveEdits, setPosition } from "../actions";
+import { applyAbsences, clearPosition, discardEdits, dismissAbsence, reportAbsence, saveEdits, setPosition, withdrawAbsence } from "../actions";
 
 const shortName = (n: string) => n.replace("Tanz der ", "");
 const short = (d: { firstName: string; lastName: string }) => `${d.firstName} ${d.lastName.charAt(0)}.`;
@@ -72,7 +72,16 @@ export default async function AssignmentPage({
   }
   const myDances = allDances.filter((a) => a.dancerId === user.dancerId);
 
-  const ids = [...new Set([...loaded.attendance, ...allDances.map((m) => m.dancerId)])];
+  /* ---------- Abmeldungen („Ich bin verhindert“) ---------- */
+  const upcoming = day.date >= today;
+  const openAbsences = isAdmin
+    ? await db.select().from(schema.absenceReports).where(and(eq(schema.absenceReports.dayId, day.id), isNull(schema.absenceReports.handledAt)))
+    : [];
+  const [myAbsence] = user.dancerId
+    ? await db.select().from(schema.absenceReports).where(and(eq(schema.absenceReports.dayId, day.id), eq(schema.absenceReports.dancerId, user.dancerId)))
+    : [];
+
+  const ids = [...new Set([...loaded.attendance, ...allDances.map((m) => m.dancerId), ...openAbsences.map((a) => a.dancerId)])];
   const people = ids.length ? await db.select().from(schema.dancers).where(inArray(schema.dancers.id, ids)) : [];
   const person = new Map(people.map((p) => [p.id, p]));
   const groupOf = (id: string) => {
@@ -188,6 +197,35 @@ export default async function AssignmentPage({
           <LinkButton href={`${self}&edit=1`} size="sm">Weiter bearbeiten</LinkButton>
         </div>
       )}
+      {isAdmin && openAbsences.length > 0 && (
+        <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
+          <div className="font-semibold text-garde-800">
+            {openAbsences.length === 1 ? "1 Abmeldung" : `${openAbsences.length} Abmeldungen`} für {formatDate(day.date, { weekday: "short", day: "numeric", month: "long" })}
+          </div>
+          <ul className="mt-1 space-y-1">
+            {openAbsences.map((a) => {
+              const d = person.get(a.dancerId);
+              const assigned = parade.assignments.filter((x) => x.dancerId === a.dancerId).length;
+              return (
+                <li key={a.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong>{d ? `${d.firstName} ${d.lastName}` : "—"}</strong>
+                    <span className="text-muted"> · {assigned ? `in ${assigned} Tanz/Tänzen eingeteilt` : "nicht eingeteilt"}{a.note ? ` · „${a.note}“` : ""}</span>
+                  </span>
+                  <form action={dismissAbsence.bind(null, a.id, day.id)}>
+                    <button className="text-xs text-muted underline hover:text-garde-700">ohne Änderung erledigt</button>
+                  </form>
+                </li>
+              );
+            })}
+          </ul>
+          <form action={applyAbsences.bind(null, day.id)} className="mt-2">
+            <ConfirmButton size="sm" confirm="Abmeldungen übernehmen? Die Personen werden aus Anwesenheit und Einteilung genommen, die Lücken werden möglichst ohne weitere Umstellungen gefüllt und – falls schon veröffentlicht – die betroffenen Tänzer benachrichtigt.">
+              Übernehmen &amp; Lücken füllen
+            </ConfirmButton>
+          </form>
+        </div>
+      )}
       <DaySwitcher
         days={days.map((d) => ({ id: d.id, label: `${formatDate(d.date, { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" })}${d.title ? ` · ${d.title}` : ""}` }))}
         current={day.id}
@@ -233,6 +271,30 @@ export default async function AssignmentPage({
         </Card>
       )}
 
+      {user.dancerId && upcoming && (
+        <div className="mt-4 rounded-lg border border-beige-300 bg-white px-4 py-3 text-sm">
+          {myAbsence && !myAbsence.handledAt ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>✓ Du hast dich für diesen Tag <strong>abgemeldet</strong>. Die Tanzleitung passt die Einteilung an.</span>
+              <form action={withdrawAbsence.bind(null, day.id)}>
+                <button className="text-xs font-semibold text-garde-700 underline">Abmeldung zurücknehmen</button>
+              </form>
+            </div>
+          ) : myAbsence?.handledAt && !myDances.length ? (
+            <span>Du bist für diesen Tag abgemeldet.</span>
+          ) : (
+            <details>
+              <summary className="cursor-pointer font-semibold text-garde-700 select-none">Du kannst an diesem Tag nicht? Hier abmelden</summary>
+              <form action={reportAbsence.bind(null, day.id)} className="mt-2 flex flex-wrap items-center gap-2">
+                <input name="note" maxLength={120} placeholder="Notiz (optional, z. B. „erst ab 14 Uhr“)" className={cn(inputClass, "max-w-xs flex-1")} />
+                <ConfirmButton size="sm" variant="secondary" confirm="Für diesen Tag abmelden? Die Tanzleitung wird benachrichtigt.">Ich bin verhindert</ConfirmButton>
+              </form>
+              <p className="mt-1 text-xs text-muted">Bitte keine Gründe zu Gesundheit o. Ä. angeben.</p>
+            </details>
+          )}
+        </div>
+      )}
+
       <Card className="mt-4 overflow-hidden">
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-beige-200 bg-beige-50 px-5 py-3">
           <div>
@@ -251,6 +313,27 @@ export default async function AssignmentPage({
         ) : (
           <div className="space-y-3 p-3 sm:p-5">
             {formation && <Stage formation={formation} seats={seats} me={user.dancerId} linkFor={edit ? (k) => `${self}&pos=${k}#bearbeiten` : undefined} selected={selected?.key} />}
+            {formation && filled > 0 && (
+              <details className="group rounded-lg border border-beige-200 bg-white text-sm">
+                <summary className="cursor-pointer list-none px-3 py-2 font-semibold text-garde-700 select-none">
+                  <span className="group-open:hidden">▸</span><span className="hidden group-open:inline">▾</span> Aufstellung als Liste
+                </summary>
+                <ul className="grid gap-x-6 border-t border-beige-200 px-3 py-2 sm:grid-cols-2">
+                  {formation.positions
+                    .map((p) => ({ p, m: all?.find((x) => x.position === p.key) }))
+                    .filter(({ m }) => m)
+                    .map(({ p, m }) => {
+                      const d = person.get(m!.dancerId);
+                      return (
+                        <li key={p.key} className={cn("flex justify-between gap-3 border-b border-beige-100 py-1.5 last:border-0", m!.dancerId === user.dancerId && "font-bold text-garde-700")}>
+                          <span className="text-muted">{p.label}</span>
+                          <span className="text-right font-semibold">{d ? `${d.firstName} ${d.lastName}` : "—"}</span>
+                        </li>
+                      );
+                    })}
+                </ul>
+              </details>
+            )}
             {formation && !variant && legacy.length === 0 && (
               <p className="rounded-lg bg-garde-50 px-3 py-2 text-sm text-garde-800">
                 Dieser Tanz ist an diesem Tag nicht besetzt – es sind nicht genug passende Tänzer für eine erlaubte Besetzung da.
