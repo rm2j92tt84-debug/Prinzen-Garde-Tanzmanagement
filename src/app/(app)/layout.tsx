@@ -13,7 +13,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <Link href="/einteilung" className="flex items-center gap-3">
             <Crest />
             <div className="leading-tight">
-              <div className="font-display text-base font-bold text-white sm:text-lg">Prinzengarde Köln</div>
+              <div className="font-display text-base font-bold text-white sm:text-lg">Prinzen-Garde Köln</div>
               <div className="text-xs tracking-wide text-gold-300 uppercase">Tanzmanagement</div>
             </div>
           </Link>

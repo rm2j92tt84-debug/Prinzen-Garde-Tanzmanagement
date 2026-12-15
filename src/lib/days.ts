@@ -1,7 +1,9 @@
 import "server-only";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { allocateDay, type AllocScopeEntry, type AllocShortage } from "@/lib/allocation/engine";
+import { allocateDay, type AllocShortage } from "@/lib/allocation/engine";
+import { FORMATIONS, effectiveGroup, positionOf } from "@/lib/formations";
+import type { Snapshot } from "@/lib/published";
 import { getSettings } from "@/lib/settings";
 import { audit } from "@/lib/audit";
 import { sendPush } from "@/lib/push";
@@ -10,7 +12,6 @@ export async function getDances() {
   return db.select().from(schema.dances).orderBy(asc(schema.dances.sortOrder));
 }
 
-/** Lädt einen Aufzugstag mit allen Aufzügen, Besetzungsgrößen, Anwesenheit und Einteilungen. */
 /**
  * In der App gibt es nur Aufzugstage. Intern hängt die Einteilung an genau einem
  * (unsichtbaren) Aufzug je Tag – so bleibt das Datenmodell für später erweiterbar.
@@ -19,8 +20,6 @@ export async function ensureDayParade(dayId: string) {
   const [existing] = await db.select().from(schema.parades).where(eq(schema.parades.dayId, dayId)).limit(1);
   if (existing) return existing;
   const [p] = await db.insert(schema.parades).values({ dayId, startTime: "00:00", name: "Aufzugstag" }).returning();
-  const dances = await getDances();
-  await db.insert(schema.paradeSlots).values(dances.map((d) => ({ paradeId: p.id, danceId: d.id, size: d.defaultSize })));
   return p;
 }
 
@@ -101,90 +100,69 @@ export async function seasonStats(seasonId: string, excludeDayId: string) {
 export type RunResult = { shortages: AllocShortage[]; warnings: string[]; seed: number; kept: number };
 
 /**
- * Führt die automatische Einteilung aus und speichert sie.
- * scope = undefined → ganzer Tag; sonst nur die angegebenen Aufzüge/Tänze.
- * Gesperrte Einträge bleiben immer erhalten.
+ * Führt die automatische Einteilung für den ganzen Tag aus und speichert sie.
+ * Gesperrte (manuelle) Einträge bleiben erhalten.
  */
-export async function runAllocation(
-  dayId: string,
-  userId: string,
-  scope?: AllocScopeEntry[],
-): Promise<RunResult> {
+export async function runAllocation(dayId: string, userId: string): Promise<RunResult> {
   const loaded = await loadDay(dayId);
   if (!loaded) throw new Error("Aufzugstag nicht gefunden");
+  const parade = loaded.parades[0];
   const settings = await getSettings();
   const stats = await seasonStats(loaded.day.seasonId, dayId);
+  const dances = await getDances();
 
   const presentIds = [...loaded.attendance];
   const dancerRows = presentIds.length
-    ? await db
-        .select({
-          id: schema.dancers.id,
-          maxPerParade: schema.dancers.maxDancesPerParade,
-          active: schema.dancers.active,
-        })
-        .from(schema.dancers)
-        .where(inArray(schema.dancers.id, presentIds))
+    ? await db.select().from(schema.dancers).where(inArray(schema.dancers.id, presentIds))
     : [];
   const elig = presentIds.length
     ? await db.select().from(schema.dancerDances).where(inArray(schema.dancerDances.dancerId, presentIds))
     : [];
   const conflicts = await db.select().from(schema.danceConflicts);
-
-  const active = new Set(dancerRows.filter((d) => d.active).map((d) => d.id));
-  const existing = loaded.parades.flatMap((p) => p.assignments);
+  const active = dancerRows.filter((d) => d.active);
 
   const res = allocateDay({
-    dancers: dancerRows
-      .filter((d) => d.active)
-      .map((d) => ({
-        id: d.id,
-        eligible: elig.filter((e) => e.dancerId === d.id).map((e) => e.danceId),
-        maxPerParade: d.maxPerParade,
-        seasonAssignments: stats.assignments.get(d.id) ?? 0,
-        seasonDaysPresent: stats.daysPresent.get(d.id) ?? 0,
-      })),
-    parades: loaded.parades.map((p) => ({
-      id: p.id,
-      present: p.present.filter((id) => active.has(id)),
-      slots: p.slots.map((s) => ({ danceId: s.danceId, size: s.size })),
+    dances: dances.map((d) => ({ id: d.id, key: d.key })),
+    dancers: active.map((d) => ({
+      id: d.id,
+      group: effectiveGroup(d.korps, d.dancesAs),
+      tiefschritt: d.tiefschritt,
+      eligible: elig.filter((e) => e.dancerId === d.id).map((e) => e.danceId),
+      maxPerDay: d.maxDancesPerParade,
+      seasonAssignments: stats.assignments.get(d.id) ?? 0,
+      seasonDaysPresent: stats.daysPresent.get(d.id) ?? 0,
     })),
-    existing: existing.map((a) => ({
-      paradeId: a.paradeId,
-      danceId: a.danceId,
-      dancerId: a.dancerId,
-      locked: a.locked,
-    })),
-    scope,
+    present: parade.present.filter((id) => active.some((d) => d.id === id)),
+    rules: settings.positionRules,
+    existing: parade.assignments
+      .filter((a) => a.position)
+      .map((a) => ({ danceId: a.danceId, dancerId: a.dancerId, position: a.position!, locked: a.locked })),
     conflicts: conflicts.map((c) => [c.danceA, c.danceB] as [number, number]),
-    defaultMaxPerParade: settings.maxDancesPerParade,
+    defaultMaxPerDay: settings.maxDancesPerParade,
   });
 
-  const paradeIds = loaded.parades.map((p) => p.id);
-  const sourceOf = new Map(existing.map((a) => [`${a.paradeId}|${a.danceId}|${a.dancerId}`, a.source]));
-
   await db.transaction(async (tx) => {
-    if (paradeIds.length)
-      await tx.delete(schema.assignments).where(inArray(schema.assignments.paradeId, paradeIds));
+    await tx.delete(schema.assignments).where(eq(schema.assignments.paradeId, parade.id));
     if (res.assignments.length)
       await tx.insert(schema.assignments).values(
         res.assignments.map((a) => ({
-          paradeId: a.paradeId,
+          paradeId: parade.id,
           danceId: a.danceId,
           dancerId: a.dancerId,
+          position: a.position,
           locked: !!a.locked,
-          source: sourceOf.get(`${a.paradeId}|${a.danceId}|${a.dancerId}`) ?? ("auto" as const),
+          source: a.locked ? ("manual" as const) : ("auto" as const),
         })),
       );
     await markChanged(dayId, tx);
-    await audit(userId, "auslosung", "parade_day", dayId, { scope: scope ?? "ganzer Tag", seed: res.seed }, tx);
+    await audit(userId, "auslosung", "parade_day", dayId, { seed: res.seed }, tx);
   });
 
   return {
     shortages: res.shortages,
     warnings: res.warnings,
     seed: res.seed,
-    kept: existing.filter((a) => a.locked).length,
+    kept: res.assignments.filter((a) => a.locked).length,
   };
 }
 
@@ -196,32 +174,23 @@ export async function markChanged(dayId: string, tx: Parameters<Parameters<typeo
     .where(eq(schema.paradeDays.id, dayId));
 }
 
-/** Fehlbestände aus dem aktuellen Stand berechnen (für Anzeige und Freigabe-Prüfung). */
-export function computeShortages(loaded: LoadedDay) {
-  const out: { paradeId: string; danceId: number; missing: number }[] = [];
-  for (const p of loaded.parades)
-    for (const s of p.slots) {
-      const n = p.assignments.filter((a) => a.danceId === s.danceId).length;
-      if (n < s.size) out.push({ paradeId: p.id, danceId: s.danceId, missing: s.size - n });
-    }
+/** Unbesetzte Pflichtpositionen je Tanz (für Anzeige). */
+export function computeShortages(loaded: LoadedDay, dances: { id: number; key: string }[]) {
+  const parade = loaded.parades[0];
+  const out: { danceId: number; missing: number }[] = [];
+  for (const d of dances) {
+    const filled = new Set(parade.assignments.filter((a) => a.danceId === d.id).map((a) => a.position));
+    // Nur Pflichtpositionen zählen; optionale (z. B. Mittelblock Exerzieren) nicht.
+    const core = (FORMATIONS[d.key]?.positions ?? []).filter((p) => p.prio === 0);
+    const missing = core.filter((p) => !filled.has(p.key)).length;
+    if (missing) out.push({ danceId: d.id, missing });
+  }
   return out;
 }
 
 /* ------------------------------------------------------------------ */
 /* Veröffentlichung                                                    */
 /* ------------------------------------------------------------------ */
-
-type Snapshot = {
-  date: string;
-  title: string | null;
-  parades: {
-    id: string;
-    name: string;
-    startTime: string;
-    location: string | null;
-    assignments: { danceId: number; dancerId: string }[];
-  }[];
-};
 
 function buildSnapshot(loaded: LoadedDay): Snapshot {
   return {
@@ -233,7 +202,7 @@ function buildSnapshot(loaded: LoadedDay): Snapshot {
       startTime: p.startTime,
       location: p.location,
       assignments: p.assignments
-        .map((a) => ({ danceId: a.danceId, dancerId: a.dancerId }))
+        .map((a) => ({ danceId: a.danceId, dancerId: a.dancerId, position: a.position }))
         .sort((x, y) => x.danceId - y.danceId || x.dancerId.localeCompare(y.dancerId)),
     })),
   };
@@ -241,11 +210,15 @@ function buildSnapshot(loaded: LoadedDay): Snapshot {
 
 /** Persönliche Einteilung eines Tänzers als vergleichbarer Text je Aufzug. */
 /** Persönliche Tänze eines Tänzers an diesem Aufzugstag (vergleichbare Liste). */
-function personalPlan(s: Snapshot, dancerId: string, danceNames: Map<number, string>) {
+function personalPlan(s: Snapshot, dancerId: string, dances: Map<number, { name: string; key: string; sortOrder: number }>) {
   return s.parades
-    .flatMap((p) => p.assignments.filter((a) => a.dancerId === dancerId).map((a) => a.danceId))
-    .sort((a, b) => a - b)
-    .map((d) => danceNames.get(d)!) ;
+    .flatMap((p) => p.assignments.filter((a) => a.dancerId === dancerId))
+    .sort((a, b) => (dances.get(a.danceId)?.sortOrder ?? 0) - (dances.get(b.danceId)?.sortOrder ?? 0))
+    .map((a) => {
+      const d = dances.get(a.danceId)!;
+      const pos = positionOf(d.key, a.position);
+      return pos ? `${d.name} (${pos.label})` : d.name;
+    });
 }
 
 export function formatDate(d: string, opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long", year: "numeric" }) {
@@ -255,12 +228,11 @@ export function formatDate(d: string, opts: Intl.DateTimeFormatOptions = { weekd
 export async function publishDay(dayId: string, userId: string, allowShortages: boolean) {
   const loaded = await loadDay(dayId);
   if (!loaded) throw new Error("Aufzugstag nicht gefunden");
-  const shortages = computeShortages(loaded);
+  const dances = await getDances();
+  const shortages = computeShortages(loaded, dances);
   if (shortages.length && !allowShortages)
     return { ok: false as const, reason: "shortages", shortages };
-
-  const dances = await getDances();
-  const danceNames = new Map(dances.map((d) => [d.id, d.name]));
+  const danceNames = new Map(dances.map((d) => [d.id, d]));
   const snapshot = buildSnapshot(loaded);
 
   const [prev] = await db

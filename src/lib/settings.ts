@@ -1,17 +1,29 @@
 import { db, schema } from "@/db";
+import { mergeRules, type PositionRules } from "@/lib/formations";
 
-export type Settings = {
-  /** Standard-Höchstzahl Tänze pro Person und Aufzug. */
-  maxDancesPerParade: number;
+export type MailSettings = {
+  /** API-Schlüssel von Brevo (E-Mail-Versanddienst). Wird nie im Klartext angezeigt. */
+  brevoApiKey?: string;
+  senderEmail?: string;
+  senderName?: string;
 };
 
-const DEFAULTS: Settings = { maxDancesPerParade: 2 };
+export type Settings = {
+  /** Standard-Höchstzahl Tänze pro Person und Aufzugstag. */
+  maxDancesPerParade: number;
+  /** Welche Tanzgruppen welche Positionen tanzen dürfen. */
+  positionRules: PositionRules;
+  mail: MailSettings;
+};
 
 export async function getSettings(): Promise<Settings> {
   const rows = await db.select().from(schema.appSettings);
-  const s: Record<string, unknown> = { ...DEFAULTS };
-  for (const r of rows) s[r.key] = r.value;
-  return s as Settings;
+  const s = Object.fromEntries(rows.map((r) => [r.key, r.value])) as Record<string, unknown>;
+  return {
+    maxDancesPerParade: typeof s.maxDancesPerParade === "number" ? s.maxDancesPerParade : 2,
+    positionRules: mergeRules(s.positionRules),
+    mail: (s.mail as MailSettings) ?? {},
+  };
 }
 
 export async function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {

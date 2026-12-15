@@ -1,8 +1,8 @@
 /** Grunddaten, die jede Installation braucht (keine Demodaten). */
 export const DANCES = [
-  { key: "korps", name: "Korps-Tanz", sortOrder: 1, defaultSize: 3 },
-  { key: "garde", name: "Garde-Tanz", sortOrder: 2, defaultSize: 3 },
-  { key: "fusskorps", name: "Fußkorps-Tanz", sortOrder: 3, defaultSize: 3 },
-  { key: "exerzieren", name: "Exerzieren", sortOrder: 4, defaultSize: 3 },
-  { key: "regimentstochter", name: "Tanz der Regimentstochter", sortOrder: 5, defaultSize: 2 },
+  { key: "regimentstochter", name: "Tanz der Regimentstochter", sortOrder: 1, defaultSize: 8 },
+  { key: "korps", name: "Korpstanz", sortOrder: 2, defaultSize: 8 },
+  { key: "fusskorps", name: "Fußkorpstanz", sortOrder: 3, defaultSize: 16 },
+  { key: "garde", name: "Gardetanz", sortOrder: 4, defaultSize: 16 },
+  { key: "exerzieren", name: "Exerzieren", sortOrder: 5, defaultSize: 12 },
 ];

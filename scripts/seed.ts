@@ -10,39 +10,25 @@ import { sql } from "drizzle-orm";
 import { hashPassword } from "../src/lib/password";
 import { DANCES } from "../src/db/base-data";
 import { ensureDayParade, runAllocation, publishDay } from "../src/lib/days";
+import { defaultRules, dancesForGroup, effectiveGroup } from "../src/lib/formations";
 
 
-// Erfundene Namen. Kürzel: k=Korps, g=Garde, f=Fußkorps, e=Exerzieren, r=Regimentstochter
-const DANCERS: [string, string, string, string][] = [
-  ["Max", "Becker", "Tanzkorps", "kge"],
-  ["Tim", "Hoffmann", "Tanzkorps", "kger"],
-  ["Jonas", "Schmitz", "Tanzkorps", "kgr"],
-  ["Paul", "Wagner", "Tanzkorps", "kge"],
-  ["Leon", "Fischer", "Tanzkorps", "kgr"],
-  ["Ben", "Weber", "Tanzkorps", "kg"],
-  ["Lukas", "Klein", "Tanzkorps", "kge"],
-  ["Niklas", "Schulz", "Tanzkorps", "kg"],
-  ["Felix", "Krämer", "Fußkorps", "fe"],
-  ["Tom", "Richter", "Fußkorps", "fe"],
-  ["Jan", "Neumann", "Fußkorps", "fek"],
-  ["Moritz", "Braun", "Fußkorps", "fe"],
-  ["David", "Zimmermann", "Fußkorps", "f"],
-  ["Simon", "Hartmann", "Fußkorps", "fe"],
-  ["Julian", "Lange", "Fußkorps", "fg"],
-  ["Philipp", "Schäfer", "Fußkorps", "fe"],
-  ["Elias", "Krüger", "Tanzkorps", "kgef"],
-  ["Noah", "Wolf", "Tanzkorps", "kg"],
-  ["Finn", "Schröder", "Tanzkorps", "kgr"],
-  ["Luca", "Meyer", "Tanzkorps", "kge"],
-  ["Anna", "Vogel", "Regimentstochter", "r"],
-  ["Matthias", "Kuhn", "Tanzoffizier", "rge"],
-  ["Stefan", "Peters", "Exerziergruppe", "e"],
-  ["Michael", "Busch", "Exerziergruppe", "e"],
-  ["Daniel", "Engel", "Exerziergruppe", "ef"],
-  ["Christian", "Jung", "Fußkorps", "f"],
+// Erfundene Namen. [Vorname, Nachname, Korps, Tiefschritte, tanzt als]
+const FIRST = ["Max", "Tim", "Jonas", "Paul", "Leon", "Ben", "Lukas", "Niklas", "Felix", "Tom", "Jan", "Moritz", "David", "Simon", "Julian", "Philipp", "Elias", "Noah", "Finn", "Luca", "Anna", "Matthias", "Stefan", "Michael", "Daniel", "Christian", "Sophie", "Lena", "Marie", "Hannah", "Laura", "Chiara", "Katharina", "Tobias", "Maximilian", "Sebastian", "Jana", "Elena", "Florian", "Kai", "Nina", "Sarah"];
+const LAST = ["Becker", "Hoffmann", "Schmitz", "Wagner", "Fischer", "Weber", "Klein", "Schulz", "Krämer", "Richter", "Neumann", "Braun", "Zimmermann", "Hartmann", "Lange", "Schäfer", "Krüger", "Wolf", "Schröder", "Meyer", "Vogel", "Kuhn", "Peters", "Busch", "Engel", "Jung", "Roth", "Lehmann", "Keller", "Franke", "Berger", "Winter", "Sommer", "Brandt", "Haas", "Graf", "Otto", "Seidel", "Pohl", "Kraus", "Frank", "Arnold"];
+const PLAN: [string, number, number][] = [
+  // Korps, Anzahl, davon mit Tiefschritten
+  ["fk_goldhelm", 24, 6],
+  ["fk_dreispitz", 3, 0],
+  ["reiterkorps", 9, 0],
+  ["suite", 3, 0],
+  ["reservekorps", 2, 0],
 ];
-
-const MAP: Record<string, string> = { k: "korps", g: "garde", f: "fusskorps", e: "exerzieren", r: "regimentstochter" };
+const DANCERS: [string, string, string, boolean, string | null][] = [];
+let n = 0;
+for (const [korps, count, ts] of PLAN)
+  for (let i = 0; i < count; i++, n++)
+    DANCERS.push([FIRST[n], LAST[n], korps, i < ts, korps === "reservekorps" && i === 0 ? "fk_goldhelm" : null]);
 
 async function main() {
   console.log("Lösche bestehende Daten …");
@@ -66,18 +52,15 @@ async function main() {
     .returning();
 
   const dancers = [];
-  for (const [first, last, role, el] of DANCERS) {
+  const rules = defaultRules();
+  await db.insert(schema.appSettings).values({ key: "maxDancesPerParade", value: 3 });
+  for (const [first, last, korps, tiefschritt, dancesAs] of DANCERS) {
     const [d] = await db
       .insert(schema.dancers)
-      .values({
-        firstName: first,
-        lastName: last,
-        role,
-        isDemo: true,
-        restrictions: first === "David" ? "Nur Aufzüge bis 16 Uhr (Demo)" : null,
-      })
+      .values({ firstName: first, lastName: last, korps, dancesAs, tiefschritt, isDemo: true })
       .returning();
-    await db.insert(schema.dancerDances).values([...el].map((c) => ({ dancerId: d.id, danceId: danceId(MAP[c]) })));
+    const el = dancesForGroup(effectiveGroup(korps, dancesAs), rules);
+    if (el.length) await db.insert(schema.dancerDances).values(el.map((k) => ({ dancerId: d.id, danceId: danceId(k) })));
     const email = `${first}.${last}`.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue") + "@demo.local";
     await db.insert(schema.users).values({ email, passwordHash: pw, role: "dancer", dancerId: d.id });
     dancers.push(d);

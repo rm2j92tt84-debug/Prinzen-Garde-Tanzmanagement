@@ -6,7 +6,8 @@ import { Flash } from "@/components/flash";
 import { ConfirmButton } from "@/components/confirm-button";
 import { PushToggle } from "@/components/push";
 import { Badge, Card, CardHeader, Field, inputClass, PageHeader } from "@/components/ui";
-import { changePassword } from "@/app/(app)/actions";
+import { changePassword, saveMyTiefschritt } from "@/app/(app)/actions";
+import { GROUPS, KORPS, effectiveGroup } from "@/lib/formations";
 
 export default async function Profile({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string }> }) {
   const u = await requireUser();
@@ -19,7 +20,7 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
       <Flash sp={await searchParams} />
       <div className="grid gap-6 md:grid-cols-2">
         <Card>
-          <CardHeader title={me ? `${me.firstName} ${me.lastName}` : "Admin-Konto"} sub={me?.role ?? u.email} />
+          <CardHeader title={me ? `${me.firstName} ${me.lastName}` : "Admin-Konto"} sub={me ? (me.korps && me.korps in KORPS ? KORPS[me.korps as keyof typeof KORPS] : "Kein Korps zugeordnet") : u.email} />
           <div className="space-y-4 p-5 text-sm">
             {me ? (
               <div>
@@ -34,7 +35,20 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
                     );
                   })}
                 </ul>
+                {me.dancesAs && (
+                  <p className="mt-2 text-xs">Tanzt als: {effectiveGroup(me.korps, me.dancesAs) ? GROUPS[effectiveGroup(me.korps, me.dancesAs)!] : "tanzt nicht"}</p>
+                )}
                 <p className="mt-2 text-xs text-muted">Änderungen nimmt ein Admin vor.</p>
+                <form action={saveMyTiefschritt} className="mt-4 space-y-2 rounded-lg border border-beige-200 p-3">
+                  <label className="flex items-start gap-2">
+                    <input type="checkbox" name="tiefschritt" defaultChecked={me.tiefschritt} className="mt-0.5 accent-garde-700" />
+                    <span>
+                      <span className="font-medium">Ich kann Tiefschritte</span>
+                      <span className="block text-xs text-muted">Dann kannst du im Fußkorpstanz auf den Tiefschritt-Positionen (2. Reihe außen) eingeteilt werden – sonst nicht.</span>
+                    </span>
+                  </label>
+                  <ConfirmButton variant="secondary" size="sm">Speichern</ConfirmButton>
+                </form>
               </div>
             ) : (
               <p className="text-muted">Dieses Konto ist keinem Tänzer zugeordnet.</p>

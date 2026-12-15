@@ -1,5 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
+import { KORPS } from "@/lib/formations";
 import { requireAdmin } from "@/lib/auth";
 import { formatDate, loadDay } from "@/lib/days";
 import { Flash } from "@/components/flash";
@@ -34,11 +35,13 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
       </>
     );
   const loaded = (await loadDay(day.id))!;
-  const dancers = await db
-    .select({ id: schema.dancers.id, firstName: schema.dancers.firstName, lastName: schema.dancers.lastName, role: schema.dancers.role })
-    .from(schema.dancers)
-    .where(eq(schema.dancers.active, true))
-    .orderBy(asc(schema.dancers.lastName), asc(schema.dancers.firstName));
+  const dancers = (
+    await db
+      .select({ id: schema.dancers.id, firstName: schema.dancers.firstName, lastName: schema.dancers.lastName, korps: schema.dancers.korps })
+      .from(schema.dancers)
+      .where(eq(schema.dancers.active, true))
+      .orderBy(asc(schema.dancers.lastName), asc(schema.dancers.firstName))
+  ).map((d) => ({ ...d, role: d.korps && d.korps in KORPS ? KORPS[d.korps as keyof typeof KORPS] : "Ohne Korps" }));
   const hasExisting = loaded.parades.some((p) => p.assignments.length > 0);
 
   return (

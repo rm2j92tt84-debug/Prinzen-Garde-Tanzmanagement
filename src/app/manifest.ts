@@ -2,9 +2,9 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Prinzengarde Köln – Tanzmanagement",
+    name: "Prinzen-Garde Köln – Tanzmanagement",
     short_name: "Tanzmanagement",
-    description: "Tanzeinteilung der Prinzengarde Köln",
+    description: "Tanzeinteilung der Prinzen-Garde Köln",
     start_url: "/einteilung",
     display: "standalone",
     background_color: "#fcf9f3",

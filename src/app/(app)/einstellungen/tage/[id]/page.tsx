@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
-import { formatDate, getDances, loadDay } from "@/lib/days";
+import { formatDate, loadDay } from "@/lib/days";
 import { Flash } from "@/components/flash";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Card, CardHeader, DayStatusBadge, Field, inputClass, LinkButton, PageHeader } from "@/components/ui";
@@ -12,8 +12,6 @@ export default async function DaySettings({ params, searchParams }: { params: Pr
   const loaded = await loadDay(id);
   if (!loaded) notFound();
   const { day } = loaded;
-  const slots = loaded.parades[0].slots;
-  const dances = await getDances();
 
   return (
     <>
@@ -34,19 +32,6 @@ export default async function DaySettings({ params, searchParams }: { params: Pr
             <Field label="Bezeichnung (optional)">
               <input name="title" defaultValue={day.title ?? ""} className={inputClass} placeholder="z. B. Rosenmontag" />
             </Field>
-            <fieldset>
-              <legend className="mb-2 text-sm font-medium">Wie viele Tänzer pro Tanz?</legend>
-              <div className="space-y-2">
-                {dances.map((d) => (
-                  <label key={d.id} className="flex items-center justify-between gap-3 text-sm whitespace-nowrap">
-                    {d.name}
-                    <span className="w-20 shrink-0">
-                      <input type="number" min={0} max={50} name={`size_${d.id}`} defaultValue={slots.find((s) => s.danceId === d.id)?.size ?? d.defaultSize} className={`${inputClass} text-right`} />
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
             <ConfirmButton>Speichern</ConfirmButton>
           </form>
         </Card>

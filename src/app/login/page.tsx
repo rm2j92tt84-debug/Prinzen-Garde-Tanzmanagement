@@ -11,7 +11,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <div className="w-full max-w-sm">
         <div className="mb-6 flex flex-col items-center text-center text-white">
           <Crest className="h-16 w-16" />
-          <h1 className="mt-3 font-display text-2xl font-bold">Prinzengarde Köln</h1>
+          <h1 className="mt-3 font-display text-2xl font-bold">Prinzen-Garde Köln</h1>
           <p className="text-gold-300">Tanzmanagement</p>
         </div>
         <div className="overflow-hidden rounded-xl bg-white shadow-xl">

@@ -1,13 +1,16 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { and, eq, gte, inArray, lte, notInArray } from "drizzle-orm";
+import { headers } from "next/headers";
+import { and, eq, gte, inArray, lte, notInArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, sha256 } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { ensureDayParade, getDances, loadDay, markChanged, publishDay, runAllocation } from "@/lib/days";
-import { setSetting } from "@/lib/settings";
+import { getSettings, setSetting } from "@/lib/settings";
+import { GROUPS, GROUP_KEYS, KORPS, FORMATIONS, effectiveGroup, positionOf, type Group, type PositionRules } from "@/lib/formations";
+import { inviteText, sendMail } from "@/lib/mail";
 import { matchNames, splitNames, type NameMatch } from "@/lib/names";
 
 type Tone = "success" | "error" | "warn";
@@ -28,29 +31,32 @@ const safeReturn = (f: FormData, fallback: string) => {
   return r.startsWith("/") && !r.startsWith("//") ? r : fallback;
 };
 
-async function paradeById(paradeId: string) {
-  const [p] = await db.select().from(schema.parades).where(eq(schema.parades.id, paradeId));
-  if (!p) throw new Error("Eintrag nicht gefunden");
-  return p;
-}
-
 /* ================================================================== */
 /* Einteilung: manuelle Änderungen (werden sofort veröffentlicht)      */
 /* ================================================================== */
 
-async function checkManual(paradeId: string, danceId: number, dancerId: string) {
-  const p = await paradeById(paradeId);
-  const loaded = (await loadDay(p.dayId))!;
-  const parade = loaded.parades.find((x) => x.id === paradeId)!;
+/** Prüft, ob eine Person eine Position laut Regeln tanzen darf. */
+async function checkPosition(dayId: string, danceId: number, positionKey: string, dancerId: string) {
+  const loaded = await loadDay(dayId);
+  if (!loaded) return { error: "Aufzugstag nicht gefunden." } as const;
+  const parade = loaded.parades[0];
+  const dance = (await getDances()).find((d) => d.id === danceId);
+  const pos = dance && positionOf(dance.key, positionKey);
+  if (!dance || !pos) return { error: "Position nicht gefunden." } as const;
+  const [d] = await db.select().from(schema.dancers).where(eq(schema.dancers.id, dancerId));
+  if (!d) return { error: "Person nicht gefunden." } as const;
   const [elig] = await db
     .select()
     .from(schema.dancerDances)
     .where(and(eq(schema.dancerDances.dancerId, dancerId), eq(schema.dancerDances.danceId, danceId)));
   if (!elig) return { error: "Diese Person ist für diesen Tanz nicht berechtigt." } as const;
   if (!parade.present.includes(dancerId)) return { error: "Diese Person ist an diesem Tag nicht anwesend." } as const;
-  if (parade.assignments.some((a) => a.danceId === danceId && a.dancerId === dancerId))
-    return { error: "Diese Person ist hier bereits eingeteilt." } as const;
-  return { parade, dayId: p.dayId } as const;
+  const group = effectiveGroup(d.korps, d.dancesAs);
+  const { positionRules } = await getSettings();
+  if (!group || !(positionRules[dance.key]?.[pos.role] ?? []).includes(group))
+    return { error: `${pos.label} darf laut Regeln nicht von ${group ? GROUPS[group] : "dieser Person"} getanzt werden.` } as const;
+  if (pos.tiefschritt && !d.tiefschritt) return { error: "Diese Position erfordert Tiefschritte." } as const;
+  return { parade, pos } as const;
 }
 
 async function publishAfterEdit(dayId: string, userId: string) {
@@ -58,44 +64,45 @@ async function publishAfterEdit(dayId: string, userId: string) {
   return r.ok && r.notified ? ` ${r.notified} Tänzer benachrichtigt.` : "";
 }
 
-export async function addAssignment(paradeId: string, danceId: number, f: FormData) {
+/** Person auf eine Position setzen. War sie schon in diesem Tanz, wechselt sie die Position. */
+export async function setPosition(dayId: string, danceId: number, positionKey: string, f: FormData) {
   const user = await requireAdmin();
   const path = safeReturn(f, "/einteilung");
   const dancerId = str(f, "dancerId");
   if (!dancerId) back(path, "Bitte eine Person auswählen.", "error");
-  const c = await checkManual(paradeId, danceId, dancerId);
+  const c = await checkPosition(dayId, danceId, positionKey, dancerId);
   if ("error" in c) back(path, c.error, "error");
-  const size = c.parade.slots.find((s) => s.danceId === danceId)?.size ?? 0;
-  if (c.parade.assignments.filter((a) => a.danceId === danceId).length >= size)
-    back(path, "Die Besetzung ist bereits voll.", "error");
-  // Manuelle Einträge sind gesperrt: eine erneute Auslosung überschreibt sie nicht.
-  await db.insert(schema.assignments).values({ paradeId, danceId, dancerId, locked: true, source: "manual" });
-  await audit(user.id, "manuell_hinzugefügt", "assignment", paradeId, { danceId, dancerId });
-  back(path, "Hinzugefügt." + (await publishAfterEdit(c.dayId, user.id)));
+  await db.transaction(async (tx) => {
+    // Position freimachen und die Person aus einer anderen Position dieses Tanzes nehmen.
+    await tx
+      .delete(schema.assignments)
+      .where(
+        and(
+          eq(schema.assignments.paradeId, c.parade.id),
+          eq(schema.assignments.danceId, danceId),
+          or(eq(schema.assignments.position, positionKey), eq(schema.assignments.dancerId, dancerId)),
+        ),
+      );
+    // Manuelle Einträge sind gesperrt: eine erneute Einteilung überschreibt sie nicht.
+    await tx.insert(schema.assignments).values({ paradeId: c.parade.id, danceId, dancerId, position: positionKey, locked: true, source: "manual" });
+    await markChanged(dayId, tx);
+  });
+  await audit(user.id, "position_gesetzt", "assignment", c.parade.id, { danceId, position: positionKey, dancerId });
+  back(path, `${c.pos.label} besetzt.` + (await publishAfterEdit(dayId, user.id)));
 }
 
-export async function replaceAssignment(assignmentId: string, f: FormData) {
+export async function clearPosition(dayId: string, danceId: number, positionKey: string, f: FormData) {
   const user = await requireAdmin();
   const path = safeReturn(f, "/einteilung");
-  const [a] = await db.select().from(schema.assignments).where(eq(schema.assignments.id, assignmentId));
-  if (!a) back(path, "Eintrag nicht gefunden.", "error");
-  const dancerId = str(f, "dancerId");
-  if (!dancerId) back(path, "Bitte eine Person auswählen.", "error");
-  const c = await checkManual(a.paradeId, a.danceId, dancerId);
-  if ("error" in c) back(path, c.error, "error");
-  await db.update(schema.assignments).set({ dancerId, locked: true, source: "manual" }).where(eq(schema.assignments.id, assignmentId));
-  await audit(user.id, "ausgetauscht", "assignment", assignmentId, { von: a.dancerId, zu: dancerId });
-  back(path, "Ausgetauscht." + (await publishAfterEdit(c.dayId, user.id)));
-}
-
-export async function removeAssignment(assignmentId: string, f: FormData) {
-  const user = await requireAdmin();
-  const path = safeReturn(f, "/einteilung");
-  const [a] = await db.delete(schema.assignments).where(eq(schema.assignments.id, assignmentId)).returning();
-  if (!a) back(path);
-  const p = await paradeById(a.paradeId);
-  await audit(user.id, "entfernt", "assignment", assignmentId, { dancerId: a.dancerId, danceId: a.danceId });
-  back(path, "Entfernt." + (await publishAfterEdit(p.dayId, user.id)));
+  const loaded = await loadDay(dayId);
+  if (!loaded) back(path, "Aufzugstag nicht gefunden.", "error");
+  const parade = loaded.parades[0];
+  await db
+    .delete(schema.assignments)
+    .where(and(eq(schema.assignments.paradeId, parade.id), eq(schema.assignments.danceId, danceId), eq(schema.assignments.position, positionKey)));
+  await markChanged(dayId);
+  await audit(user.id, "position_geleert", "assignment", parade.id, { danceId, position: positionKey });
+  back(path, "Position geleert." + (await publishAfterEdit(dayId, user.id)));
 }
 
 /* ================================================================== */
@@ -184,17 +191,8 @@ export async function updateDay(dayId: string, f: FormData) {
   const date = str(f, "date");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) back(`/einstellungen/tage/${dayId}`, "Bitte ein gültiges Datum wählen.", "error");
   await db.update(schema.paradeDays).set({ date, title: str(f, "title") || null }).where(eq(schema.paradeDays.id, dayId));
-  const parade = await ensureDayParade(dayId);
-  for (const d of await getDances()) {
-    const size = Math.max(0, Math.min(50, Number(f.get(`size_${d.id}`)) || 0));
-    await db
-      .insert(schema.paradeSlots)
-      .values({ paradeId: parade.id, danceId: d.id, size })
-      .onConflictDoUpdate({ target: [schema.paradeSlots.paradeId, schema.paradeSlots.danceId], set: { size } });
-  }
-  await markChanged(dayId);
   await audit(user.id, "bearbeitet", "parade_day", dayId, { date });
-  back(`/einstellungen/tage/${dayId}`, "Gespeichert. Geänderte Besetzungsgrößen gelten ab der nächsten Einteilung.");
+  back(`/einstellungen/tage/${dayId}`, "Gespeichert.");
 }
 
 export async function deleteDay(dayId: string) {
@@ -213,10 +211,14 @@ function dancerValues(f: FormData) {
   const lastName = str(f, "lastName");
   if (!firstName || !lastName) return null;
   const max = str(f, "maxDancesPerParade");
+  const korps = str(f, "korps");
+  const dancesAs = str(f, "dancesAs");
   return {
     firstName,
     lastName,
-    role: str(f, "role") || null,
+    korps: korps in KORPS ? korps : null,
+    dancesAs: dancesAs === "none" || dancesAs in GROUPS ? dancesAs : null,
+    tiefschritt: f.get("tiefschritt") !== null,
     restrictions: str(f, "restrictions") || null,
     maxDancesPerParade: max ? Math.max(1, Number(max)) : null,
     active: f.get("active") !== null,
@@ -271,8 +273,18 @@ export async function inviteUser(f: FormData) {
   } else {
     await db.insert(schema.users).values({ email, role, dancerId, ...values });
   }
-  await audit(admin.id, "eingeladen", "user", email, { role });
-  back(`${path}?einladung=${token}`, "Einladungslink erstellt (14 Tage gültig). Bitte an die Person weitergeben.");
+  const h = await headers();
+  const link = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}/einladung/${token}`;
+  const { subject, text } = inviteText(link, existing?.role === "admin" ? "admin" : role);
+  const mail = await sendMail(email, subject, text);
+  await audit(admin.id, "eingeladen", "user", email, { role, mail: mail.ok });
+  const q = `einladung=${token}&an=${encodeURIComponent(email)}`;
+  if (mail.ok) back(`${path}?${q}`, `Einladung per E-Mail an ${email} verschickt (14 Tage gültig).`);
+  back(
+    `${path}?${q}`,
+    `Einladung erstellt, aber nicht automatisch verschickt: ${mail.reason} Du kannst sie unten per E-Mail-Programm oder WhatsApp weitergeben.`,
+    "warn",
+  );
 }
 
 /* ================================================================== */
@@ -283,10 +295,13 @@ export async function saveSettings(f: FormData) {
   const user = await requireAdmin();
   const max = Math.max(1, Math.min(5, Number(f.get("maxDancesPerParade")) || 2));
   await setSetting("maxDancesPerParade", max);
-  for (const d of await getDances()) {
-    const size = Math.max(0, Math.min(50, Number(f.get(`default_${d.id}`)) || 0));
-    await db.update(schema.dances).set({ defaultSize: size }).where(eq(schema.dances.id, d.id));
+  const rules: PositionRules = {};
+  for (const fm of Object.values(FORMATIONS)) {
+    rules[fm.danceKey] = {};
+    for (const r of fm.roles)
+      rules[fm.danceKey][r.key] = GROUP_KEYS.filter((g) => f.get(`rule|${fm.danceKey}|${r.key}|${g}`) !== null) as Group[];
   }
+  await setSetting("positionRules", rules);
   await db.delete(schema.danceConflicts);
   const pairs = f.getAll("conflict").map(String);
   if (pairs.length)
@@ -296,8 +311,38 @@ export async function saveSettings(f: FormData) {
         return { danceA: a, danceB: b };
       }),
     );
-  await audit(user.id, "einstellungen", "settings", null, { max, pairs });
-  back("/einstellungen/regeln", "Regeln gespeichert.");
+  await audit(user.id, "einstellungen", "settings", null, { max, pairs, rules });
+  back("/einstellungen/regeln", "Regeln gespeichert. Sie gelten ab der nächsten Einteilung.");
+}
+
+export async function saveMailSettings(f: FormData) {
+  const user = await requireAdmin();
+  const { mail } = await getSettings();
+  const key = str(f, "brevoApiKey");
+  const senderEmail = str(f, "senderEmail").toLowerCase();
+  if (senderEmail && !z.string().email().safeParse(senderEmail).success)
+    back("/einstellungen/regeln", "Bitte eine gültige Absender-Adresse angeben.", "error");
+  await setSetting("mail", {
+    brevoApiKey: f.get("removeKey") !== null ? "" : key || mail.brevoApiKey || "",
+    senderEmail,
+    senderName: str(f, "senderName") || "Prinzen-Garde Köln",
+  });
+  await audit(user.id, "email_einstellungen", "settings", null, { absender: senderEmail, schluessel_neu: !!key });
+  if (f.get("test") !== null) {
+    const r = await sendMail(user.email, "Testnachricht Tanzmanagement", "Der E-Mail-Versand funktioniert.");
+    back("/einstellungen/regeln", r.ok ? `Gespeichert. Test-E-Mail an ${user.email} verschickt.` : `Gespeichert, aber der Test schlug fehl: ${r.reason}`, r.ok ? "success" : "error");
+  }
+  back("/einstellungen/regeln", "E-Mail-Einstellungen gespeichert.");
+}
+
+/** Tänzer können selbst angeben, ob sie Tiefschritte können. */
+export async function saveMyTiefschritt(f: FormData) {
+  const u = await requireUser();
+  if (!u.dancerId) back("/einstellungen/profil", "Dieses Konto ist keinem Tänzer zugeordnet.", "error");
+  const value = f.get("tiefschritt") !== null;
+  await db.update(schema.dancers).set({ tiefschritt: value }).where(eq(schema.dancers.id, u.dancerId));
+  await audit(u.id, "tiefschritt", "dancer", u.dancerId, { value });
+  back("/einstellungen/profil", value ? "Gespeichert: Du kannst Tiefschritte." : "Gespeichert: Keine Tiefschritte.");
 }
 
 /* ================================================================== */

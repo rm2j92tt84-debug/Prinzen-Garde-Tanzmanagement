@@ -145,10 +145,6 @@ export function EmptyState({ children }: { children: ReactNode }) {
 
 /** Wappen-ähnliches Signet (eigene, schlichte Gestaltung – kein offizielles Logo). */
 export function Crest({ className = "h-9 w-9" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 40 46" className={className} aria-hidden>
-      <path d="M20 2 37 8v14c0 11-7.5 18.5-17 22C10.5 40.5 3 33 3 22V8z" fill="#96141a" stroke="#c5a24a" strokeWidth="2.5" />
-      <path d="M20 12l2.6 5.4 5.9.8-4.3 4.1 1 5.9L20 25.4l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" fill="#ead9a7" />
-    </svg>
-  );
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src="/logo.png" alt="Prinzen-Garde Köln 1906 e.V." className={cn("shrink-0 rounded-full", className)} />;
 }

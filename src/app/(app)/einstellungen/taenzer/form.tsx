@@ -1,10 +1,15 @@
+"use client";
+import { useRef, useState } from "react";
 import { Field, inputClass } from "@/components/ui";
 import { ConfirmButton } from "@/components/confirm-button";
+import { GROUPS, KORPS, effectiveGroup, type Group } from "@/lib/formations";
 
 type Dancer = {
   firstName: string;
   lastName: string;
-  role: string | null;
+  korps: string | null;
+  dancesAs: string | null;
+  tiefschritt: boolean;
   restrictions: string | null;
   maxDancesPerParade: number | null;
   active: boolean;
@@ -14,15 +19,31 @@ export function DancerForm({
   action,
   dances,
   dancer,
-  eligible = [],
+  eligible,
+  allowedByGroup,
   submit,
 }: {
   action: (f: FormData) => Promise<void>;
   dances: { id: number; name: string }[];
   dancer?: Dancer;
   eligible?: number[];
+  /** Tänze, die eine Tanzgruppe laut Regeln tanzen kann – für die Vorauswahl. */
+  allowedByGroup: Record<string, number[]>;
   submit: string;
 }) {
+  const [korps, setKorps] = useState(dancer?.korps ?? "");
+  const [dancesAs, setDancesAs] = useState(dancer?.dancesAs ?? "");
+  const group = effectiveGroup(korps, dancesAs);
+  const [checked, setChecked] = useState<number[]>(eligible ?? []);
+  const touched = useRef(!!dancer);
+
+  // Bei neuen Tänzern die Tänze automatisch nach Korps vorbelegen, bis jemand selbst anhakt.
+  const regroup = (k: string, a: string) => {
+    if (touched.current) return;
+    const g = effectiveGroup(k, a);
+    setChecked(g ? allowedByGroup[g] ?? [] : []);
+  };
+
   return (
     <form action={action} className="space-y-4 p-5">
       <div className="grid gap-4 sm:grid-cols-2">
@@ -32,37 +53,82 @@ export function DancerForm({
         <Field label="Nachname">
           <input name="lastName" defaultValue={dancer?.lastName} required className={inputClass} />
         </Field>
-        <Field label="Zugehörigkeit / Funktion">
-          <input name="role" defaultValue={dancer?.role ?? ""} list="roles" className={inputClass} placeholder="z. B. Tanzkorps" />
-          <datalist id="roles">
-            {["Tanzkorps", "Fußkorps", "Exerziergruppe", "Regimentstochter", "Tanzoffizier"].map((r) => (
-              <option key={r} value={r} />
+        <Field label="Korps">
+          <select
+            name="korps"
+            value={korps}
+            onChange={(e) => {
+              setKorps(e.target.value);
+              regroup(e.target.value, dancesAs);
+            }}
+            className={inputClass}
+          >
+            <option value="">– bitte wählen –</option>
+            {Object.entries(KORPS).map(([k, label]) => (
+              <option key={k} value={k}>{label}</option>
             ))}
-          </datalist>
+          </select>
         </Field>
-        <Field label="Max. Tänze pro Aufzugstag" hint="Leer = Standard aus den Einstellungen">
-          <input type="number" min={1} max={5} name="maxDancesPerParade" defaultValue={dancer?.maxDancesPerParade ?? ""} className={inputClass} />
+        <Field label="Tanzt als" hint={korps === "reservekorps" ? "Reservekorps tanzt standardmäßig nicht mit." : "Nur bei Ausnahmen ändern."}>
+          <select
+            name="dancesAs"
+            value={dancesAs}
+            onChange={(e) => {
+              setDancesAs(e.target.value);
+              regroup(korps, e.target.value);
+            }}
+            className={inputClass}
+          >
+            <option value="">wie Korps (Standard)</option>
+            {(Object.entries(GROUPS) as [Group, string][]).map(([k, label]) => (
+              <option key={k} value={k}>{label}</option>
+            ))}
+            <option value="none">tanzt nicht</option>
+          </select>
         </Field>
       </div>
+      <label className="flex items-start gap-2 rounded-md border border-beige-200 px-3 py-2 text-sm has-[:checked]:border-gold-400 has-[:checked]:bg-beige-100">
+        <input type="checkbox" name="tiefschritt" defaultChecked={dancer?.tiefschritt} className="mt-0.5 accent-garde-700" />
+        <span>
+          <span className="font-medium">Kann Tiefschritte</span>
+          <span className="block text-xs text-muted">Nur wer Tiefschritte kann, wird auf die Tiefschritt-Positionen im Fußkorpstanz (2. Reihe außen) eingeteilt.</span>
+        </span>
+      </label>
       <fieldset>
         <legend className="mb-2 text-sm font-medium">Tanzberechtigungen</legend>
         <div className="grid gap-2 sm:grid-cols-2">
           {dances.map((d) => (
             <label key={d.id} className="flex items-center gap-2 rounded-md border border-beige-200 px-3 py-2 text-sm has-[:checked]:border-gold-400 has-[:checked]:bg-beige-100">
-              <input type="checkbox" name="dances" value={d.id} defaultChecked={eligible.includes(d.id)} className="accent-garde-700" />
+              <input
+                type="checkbox"
+                name="dances"
+                value={d.id}
+                checked={checked.includes(d.id)}
+                onChange={(e) => {
+                  touched.current = true;
+                  setChecked((c) => (e.target.checked ? [...c, d.id] : c.filter((x) => x !== d.id)));
+                }}
+                className="accent-garde-700"
+              />
               {d.name}
+              {group && !(allowedByGroup[group] ?? []).includes(d.id) && <span className="ml-auto text-xs text-muted">laut Regeln nicht für {GROUPS[group]}</span>}
             </label>
           ))}
         </div>
-        <p className="mt-1 text-xs text-muted">Nur für angehakte Tänze kann diese Person ausgelost werden.</p>
+        <p className="mt-1 text-xs text-muted">Eingeteilt wird nur für angehakte Tänze – und nur auf Positionen, die laut Regeln zum Korps passen.</p>
       </fieldset>
-      <Field label="Besondere Einschränkungen">
-        <textarea name="restrictions" rows={2} defaultValue={dancer?.restrictions ?? ""} className={inputClass} placeholder="z. B. verletzt bis 15.01." />
-      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Max. Tänze pro Aufzugstag" hint="Leer = Standard aus den Regeln">
+          <input type="number" min={1} max={5} name="maxDancesPerParade" defaultValue={dancer?.maxDancesPerParade ?? ""} className={inputClass} />
+        </Field>
+        <Field label="Besondere Einschränkungen">
+          <input name="restrictions" defaultValue={dancer?.restrictions ?? ""} className={inputClass} placeholder="z. B. verletzt bis 15.01." />
+        </Field>
+      </div>
       {dancer && (
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" name="active" defaultChecked={dancer.active} className="accent-garde-700" />
-          Aktiv (inaktive Tänzer werden nicht ausgelost)
+          Aktiv (inaktive Tänzer werden nicht eingeteilt)
         </label>
       )}
       <ConfirmButton>{submit}</ConfirmButton>

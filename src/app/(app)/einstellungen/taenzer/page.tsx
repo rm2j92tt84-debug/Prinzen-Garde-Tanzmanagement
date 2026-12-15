@@ -4,9 +4,10 @@ import { db, schema } from "@/db";
 import { requireAdmin } from "@/lib/auth";
 import { getDances } from "@/lib/days";
 import { Flash } from "@/components/flash";
+import { GROUPS, KORPS } from "@/lib/formations";
 import { Badge, Card, DemoBadge, LinkButton, PageHeader } from "@/components/ui";
 
-const abbr: Record<string, string> = { korps: "Korps", garde: "Garde", fusskorps: "Fußkorps", exerzieren: "Exerz.", regimentstochter: "RT" };
+const abbr: Record<string, string> = { korps: "Korps", garde: "Garde", fusskorps: "FK-Tanz", exerzieren: "Exerz.", regimentstochter: "RT" };
 
 export default async function DancersPage({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string }> }) {
   await requireAdmin();
@@ -26,7 +27,7 @@ export default async function DancersPage({ searchParams }: { searchParams: Prom
             <thead>
               <tr className="bg-beige-100 text-left">
                 <th className="px-4 py-2">Name</th>
-                <th className="px-4 py-2">Funktion</th>
+                <th className="px-4 py-2">Korps</th>
                 <th className="px-4 py-2">Tanzberechtigungen</th>
                 <th className="px-4 py-2">Konto</th>
               </tr>
@@ -47,7 +48,11 @@ export default async function DancersPage({ searchParams }: { searchParams: Prom
                         {d.restrictions && <Badge tone="amber" className="max-w-48 truncate">{d.restrictions}</Badge>}
                       </div>
                     </td>
-                    <td className="px-4 py-2 text-muted">{d.role ?? "–"}</td>
+                    <td className="px-4 py-2 text-muted">
+                      {d.korps && d.korps in KORPS ? KORPS[d.korps as keyof typeof KORPS] : <span className="text-garde-700">fehlt</span>}
+                      {d.dancesAs && <div className="text-xs">tanzt als {d.dancesAs === "none" ? "–" : GROUPS[d.dancesAs as keyof typeof GROUPS]}</div>}
+                      {d.tiefschritt && <div className="text-xs">⤓ Tiefschritte</div>}
+                    </td>
                     <td className="px-4 py-2">
                       <div className="flex flex-wrap gap-1">
                         {dances.filter((x) => mine.includes(x.id)).map((x) => (

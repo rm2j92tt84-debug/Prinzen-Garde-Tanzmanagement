@@ -1,107 +1,82 @@
 /**
- * Einteilungs-Algorithmus für einen kompletten Aufzugstag.
+ * Einteilungs-Algorithmus für einen Aufzugstag – vergibt konkrete Positionen
+ * in den Startformationen (siehe src/lib/formations.ts).
  *
  * Reine Funktion ohne Datenbankzugriff – dadurch vollständig testbar.
  *
  * Harte Regeln (werden nie verletzt):
- *  - Nur berechtigte Tänzer werden für einen Tanz eingeteilt.
- *  - Nur Tänzer, die beim jeweiligen Aufzug anwesend sind.
- *  - Niemand steht doppelt in derselben Besetzung.
- *  - Besetzungsgrößen werden nie überschritten.
- *  - Höchstzahl Tänze pro Person und Aufzug wird eingehalten.
- *  - Unzulässige Tanzkombinationen im selben Aufzug werden vermieden.
- *  - Gesperrte Einträge und Einträge außerhalb des Auslosungsbereichs bleiben unverändert.
- *  - Fehlende Plätze werden NICHT aufgefüllt, sondern als Fehlbestand gemeldet.
+ *  - Nur anwesende, aktive Tänzer.
+ *  - Nur Tänzer mit Tanzberechtigung UND passender Tanzgruppe für die Position
+ *    (z. B. Gardetanz quer nur Reiterkorps).
+ *  - Tiefschritt-Positionen nur mit Tänzern, die Tiefschritte können.
+ *  - Niemand steht zweimal im selben Tanz.
+ *  - Höchstzahl Tänze pro Person und Tag; unzulässige Tanzkombinationen.
+ *  - Gesperrte (manuelle) Einträge bleiben unverändert.
+ *  - Es wird nichts erfunden: fehlende Pflichtpositionen werden gemeldet.
  *
- * Weiche Ziele (Fairness), in dieser Reihenfolge gewichtet:
- *  1. Gleichmäßige Verteilung über den ganzen Tag (bezogen auf die Aufzüge,
- *     bei denen jemand anwesend ist).
- *  2. Wer in der laufenden Session seltener dran war (Einsätze je Anwesenheitstag),
- *     wird bevorzugt.
- *  3. Möglichst nicht mehrere Tänze im selben Aufzug, solange es Alternativen gibt.
- *  4. Zufall entscheidet zwischen gleichwertigen Kandidaten.
+ * Formationsregeln:
+ *  - Pflichtpositionen (prio 0) zuerst, optionale nur bei genug Tänzern.
+ *  - Innerhalb einer Rolle wird in fester Reihenfolge aufgefüllt
+ *    (Fußkorpstanz von vorne nach hinten, Gardetanz quer von der Mitte aus).
+ *  - Exerzieren: mittlerer Block nur ganz oder gar nicht.
+ *  - Gardetanz: gleich viele Tänzer quer (Reiterkorps) wie an den Seiten (Fußkorps).
+ *
+ * Fairness: gleichmäßige Verteilung am Tag, dann Session-Quote, dann Zufall.
  */
+import { FORMATIONS, type Group, type PositionRules, type Position } from "@/lib/formations";
 
 export type DancerId = string;
-export type ParadeId = string;
 export type DanceId = number;
 
 export interface AllocDancer {
   id: DancerId;
+  group: Group | null;
+  tiefschritt?: boolean;
   /** Tänze, für die der Tänzer berechtigt ist. */
   eligible: DanceId[];
-  /** Abweichende Höchstzahl Tänze pro Aufzug. */
-  maxPerParade?: number | null;
-  /** Bisherige Einsätze in der Session (ohne diesen Tag). */
+  /** Abweichende Höchstzahl Tänze pro Tag. */
+  maxPerDay?: number | null;
   seasonAssignments?: number;
-  /** Bisherige Anwesenheitstage in der Session (ohne diesen Tag). */
   seasonDaysPresent?: number;
 }
 
-export interface AllocParade {
-  id: ParadeId;
-  /** Anwesende Tänzer bei genau diesem Aufzug. */
-  present: DancerId[];
-  slots: { danceId: DanceId; size: number }[];
-}
-
 export interface AllocAssignment {
-  paradeId: ParadeId;
   danceId: DanceId;
   dancerId: DancerId;
+  position: string;
   locked?: boolean;
 }
 
-export interface AllocScopeEntry {
-  paradeId: ParadeId;
-  /** Ohne danceId: alle Tänze dieses Aufzugs. */
-  danceId?: DanceId;
-}
-
 export interface AllocInput {
-  parades: AllocParade[];
+  dances: { id: DanceId; key: string }[];
   dancers: AllocDancer[];
-  /** Bestehende Einteilung (z. B. aus der Datenbank). */
+  present: DancerId[];
+  rules: PositionRules;
+  /** Bestehende Einträge – nur gesperrte bleiben erhalten. */
   existing?: AllocAssignment[];
-  /**
-   * Was neu ausgelost werden soll. Ohne Angabe: der ganze Tag.
-   * Nicht gesperrte Einträge im Bereich werden verworfen und neu vergeben,
-   * alles andere bleibt fix und zählt für die Fairness mit.
-   */
-  scope?: AllocScopeEntry[];
-  /** Paare von Tänzen, die eine Person nicht im selben Aufzug übernehmen darf. */
   conflicts?: [DanceId, DanceId][];
-  /** Standard-Höchstzahl Tänze pro Person und Aufzug. */
-  defaultMaxPerParade?: number;
+  defaultMaxPerDay?: number;
   seed?: number;
 }
 
 export interface AllocShortage {
-  paradeId: ParadeId;
   danceId: DanceId;
-  needed: number;
-  assigned: number;
+  /** Unbesetzte Pflichtpositionen. */
   missing: number;
-  /** Anzahl berechtigter und anwesender Personen bei diesem Aufzug. */
-  eligiblePresent: number;
+  positions: string[];
 }
 
 export interface AllocResult {
   assignments: AllocAssignment[];
   shortages: AllocShortage[];
-  /** Einsätze je Tänzer an diesem Tag. */
   dayLoad: Record<DancerId, number>;
   seed: number;
-  /** Hinweise, z. B. gesperrte Einträge, die eine Regel verletzen. */
   warnings: string[];
 }
 
-/* ------------------------------------------------------------------ */
-
-const W_DAY = 100; // Tagesauslastung (normiert)
-const W_SEASON = 20; // Session-Quote
-const W_SAME_PARADE = 30; // je weiterer Tanz im selben Aufzug
-const NOISE = 15; // Zufallsanteil
+const W_DAY = 100;
+const W_SEASON = 20;
+const NOISE = 15;
 
 /** Kleiner, deterministischer Zufallsgenerator (Mulberry32). */
 export function rng(seed: number) {
@@ -115,20 +90,71 @@ export function rng(seed: number) {
   };
 }
 
-const key = (p: ParadeId, d: DanceId) => `${p}|${d}`;
+type Slot = { danceId: DanceId; danceKey: string; pos: Position };
+const sk = (danceId: DanceId, pos: string) => `${danceId}|${pos}`;
 
 export function allocateDay(input: AllocInput): AllocResult {
   const seed = input.seed ?? Math.floor(Math.random() * 2 ** 31);
-  const rand = rng(seed);
-  const defaultMax = input.defaultMaxPerParade ?? 2;
-  const warnings: string[] = [];
+  // Positionen, die nach einer Formationsregel nicht besetzt werden dürfen.
+  const disabled = new Set<string>();
+  let last: AllocResult | null = null;
+  for (let round = 0; round < 6; round++) {
+    const res = runOnce(input, seed, disabled);
+    const more = structuralFixes(input, res, disabled);
+    last = res;
+    if (!more) break;
+  }
+  return last!;
+}
 
+/** Prüft Formationsregeln; sperrt bei Bedarf Positionen und verlangt eine neue Runde. */
+function structuralFixes(input: AllocInput, res: AllocResult, disabled: Set<string>) {
+  let changed = false;
+  for (const dance of input.dances) {
+    const f = FORMATIONS[dance.key];
+    if (!f) continue;
+    const mine = res.assignments.filter((a) => a.danceId === dance.id);
+    const filled = new Set(mine.map((a) => a.position));
+    const lockedPos = new Set(mine.filter((a) => a.locked).map((a) => a.position));
+
+    if (dance.key === "exerzieren") {
+      const mid = f.positions.filter((p) => p.block === "Mitte");
+      const n = mid.filter((p) => filled.has(p.key)).length;
+      const anyLocked = mid.some((p) => lockedPos.has(p.key));
+      if (n > 0 && n < mid.length && !anyLocked) {
+        mid.forEach((p) => disabled.add(sk(dance.id, p.key)));
+        changed = true;
+      }
+    }
+
+    if (dance.key === "garde") {
+      const byFill = (role: string) => f.positions.filter((p) => p.role === role).sort((a, b) => a.fill - b.fill);
+      const quer = byFill("quer");
+      const seite = byFill("seite");
+      const q = quer.filter((p) => filled.has(p.key)).length;
+      const s = seite.filter((p) => filled.has(p.key)).length;
+      if (q !== s) {
+        const cap = Math.min(q, s);
+        for (const list of [quer, seite])
+          list.slice(cap).forEach((p) => {
+            if (!lockedPos.has(p.key) && !disabled.has(sk(dance.id, p.key))) {
+              disabled.add(sk(dance.id, p.key));
+              changed = true;
+            }
+          });
+      }
+    }
+  }
+  return changed;
+}
+
+function runOnce(input: AllocInput, seed: number, disabled: Set<string>): AllocResult {
+  const rand = rng(seed);
+  const defaultMax = input.defaultMaxPerDay ?? 2;
+  const warnings: string[] = [];
   const dancers = new Map(input.dancers.map((d) => [d.id, d]));
   const eligible = new Map(input.dancers.map((d) => [d.id, new Set(d.eligible)]));
-  const present = new Map(input.parades.map((p) => [p.id, new Set(p.present)]));
-  const slotSize = new Map<string, number>();
-  for (const p of input.parades)
-    for (const s of p.slots) slotSize.set(key(p.id, s.danceId), Math.max(0, s.size));
+  const present = input.present.filter((id) => dancers.has(id));
 
   const conflicts = new Set<string>();
   for (const [a, b] of input.conflicts ?? []) {
@@ -136,157 +162,110 @@ export function allocateDay(input: AllocInput): AllocResult {
     conflicts.add(`${b}-${a}`);
   }
 
-  const inScope = (a: { paradeId: ParadeId; danceId: DanceId }) => {
-    if (!input.scope) return true;
-    return input.scope.some(
-      (s) => s.paradeId === a.paradeId && (s.danceId === undefined || s.danceId === a.danceId),
-    );
-  };
-
-  // Anzahl Aufzüge, bei denen jemand anwesend ist (für die normierte Tagesauslastung).
-  const paradesPresent = new Map<DancerId, number>();
-  for (const p of input.parades)
-    for (const id of p.present) paradesPresent.set(id, (paradesPresent.get(id) ?? 0) + 1);
+  const slots: Slot[] = input.dances.flatMap((d) =>
+    (FORMATIONS[d.key]?.positions ?? []).map((pos) => ({ danceId: d.id, danceKey: d.key, pos })),
+  );
 
   /* ---------- Zustand ---------- */
-  const result: AllocAssignment[] = [];
-  const members = new Map<string, Set<DancerId>>(); // (Aufzug|Tanz) -> Tänzer
-  const perParade = new Map<string, Set<DanceId>>(); // (Aufzug|Tänzer) -> Tänze
-  const dayLoad = new Map<DancerId, number>();
-
+  const taken = new Map<string, AllocAssignment>(); // Slot -> Eintrag
+  const inDance = new Map<DanceId, Set<DancerId>>();
+  const dances = new Map<DancerId, Set<DanceId>>();
   const add = (a: AllocAssignment) => {
-    result.push(a);
-    const k = key(a.paradeId, a.danceId);
-    if (!members.has(k)) members.set(k, new Set());
-    members.get(k)!.add(a.dancerId);
-    const pk = `${a.paradeId}|${a.dancerId}`;
-    if (!perParade.has(pk)) perParade.set(pk, new Set());
-    perParade.get(pk)!.add(a.danceId);
-    dayLoad.set(a.dancerId, (dayLoad.get(a.dancerId) ?? 0) + 1);
+    taken.set(sk(a.danceId, a.position), a);
+    if (!inDance.has(a.danceId)) inDance.set(a.danceId, new Set());
+    inDance.get(a.danceId)!.add(a.dancerId);
+    if (!dances.has(a.dancerId)) dances.set(a.dancerId, new Set());
+    dances.get(a.dancerId)!.add(a.danceId);
   };
   const remove = (a: AllocAssignment) => {
-    const i = result.indexOf(a);
-    if (i >= 0) result.splice(i, 1);
-    members.get(key(a.paradeId, a.danceId))?.delete(a.dancerId);
-    perParade.get(`${a.paradeId}|${a.dancerId}`)?.delete(a.danceId);
-    dayLoad.set(a.dancerId, (dayLoad.get(a.dancerId) ?? 1) - 1);
+    taken.delete(sk(a.danceId, a.position));
+    inDance.get(a.danceId)?.delete(a.dancerId);
+    dances.get(a.dancerId)?.delete(a.danceId);
   };
+  const load = (id: DancerId) => dances.get(id)?.size ?? 0;
+  const maxFor = (id: DancerId) => dancers.get(id)?.maxPerDay ?? defaultMax;
 
-  /* ---------- 1. Feste Einträge übernehmen ---------- */
-  const seen = new Set<string>();
-  for (const a of input.existing ?? []) {
-    const id = `${key(a.paradeId, a.danceId)}|${a.dancerId}`;
-    if (seen.has(id)) continue; // Duplikate still verwerfen
-    seen.add(id);
-    const keep = a.locked || !inScope(a);
-    if (!keep) continue;
-    if (!slotSize.has(key(a.paradeId, a.danceId))) continue; // Aufzug/Tanz existiert nicht mehr
-    if (a.locked) {
-      if (!eligible.get(a.dancerId)?.has(a.danceId))
-        warnings.push(`Gesperrter Eintrag ohne Tanzberechtigung: ${a.dancerId} / Tanz ${a.danceId}`);
-      if (!present.get(a.paradeId)?.has(a.dancerId))
-        warnings.push(`Gesperrter Eintrag, Person nicht anwesend: ${a.dancerId} / Aufzug ${a.paradeId}`);
-    }
-    add({ ...a, locked: !!a.locked });
-  }
-  for (const [k, size] of slotSize) {
-    const n = members.get(k)?.size ?? 0;
-    if (n > size) warnings.push(`Besetzung ${k} hat ${n} feste Einträge bei Größe ${size}.`);
-  }
-
-  /* ---------- 2. Offene Plätze ermitteln ---------- */
-  const open = new Map<string, { paradeId: ParadeId; danceId: DanceId; remaining: number }>();
-  for (const p of input.parades)
-    for (const s of p.slots) {
-      if (!inScope({ paradeId: p.id, danceId: s.danceId })) continue;
-      const k = key(p.id, s.danceId);
-      const remaining = Math.max(0, s.size - (members.get(k)?.size ?? 0));
-      if (remaining > 0) open.set(k, { paradeId: p.id, danceId: s.danceId, remaining });
-    }
-
-  const maxFor = (id: DancerId) => dancers.get(id)?.maxPerParade ?? defaultMax;
-
-  const feasible = (id: DancerId, paradeId: ParadeId, danceId: DanceId) => {
-    if (!present.get(paradeId)?.has(id)) return false;
-    if (!eligible.get(id)?.has(danceId)) return false;
-    if (members.get(key(paradeId, danceId))?.has(id)) return false;
-    const mine = perParade.get(`${paradeId}|${id}`);
+  /** Darf diese Person diese Position grundsätzlich tanzen? */
+  const fits = (id: DancerId, s: Slot) => {
+    const d = dancers.get(id);
+    if (!d) return false;
+    if (!eligible.get(id)?.has(s.danceId)) return false;
+    if (!d.group || !(input.rules[s.danceKey]?.[s.pos.role] ?? []).includes(d.group)) return false;
+    if (s.pos.tiefschritt && !d.tiefschritt) return false;
+    return true;
+  };
+  /** … und ist sie im aktuellen Zustand noch frei dafür? */
+  const feasible = (id: DancerId, s: Slot) => {
+    if (!fits(id, s)) return false;
+    if (inDance.get(s.danceId)?.has(id)) return false;
+    const mine = dances.get(id);
     if (mine) {
       if (mine.size >= maxFor(id)) return false;
-      for (const other of mine) if (conflicts.has(`${danceId}-${other}`)) return false;
+      for (const other of mine) if (conflicts.has(`${s.danceId}-${other}`)) return false;
     }
     return true;
   };
 
+  /* ---------- 1. Gesperrte Einträge übernehmen ---------- */
+  const presentSet = new Set(present);
+  for (const a of input.existing ?? []) {
+    if (!a.locked) continue;
+    const s = slots.find((x) => x.danceId === a.danceId && x.pos.key === a.position);
+    if (!s || taken.has(sk(a.danceId, a.position)) || inDance.get(a.danceId)?.has(a.dancerId)) continue;
+    if (!presentSet.has(a.dancerId)) continue; // nicht (mehr) anwesend
+    if (!fits(a.dancerId, s)) warnings.push(`Manueller Eintrag passt nicht zu den Regeln: ${a.dancerId} / ${s.danceKey} ${s.pos.label}`);
+    add({ ...a, locked: true });
+  }
+
+  /* ---------- 2. Gierige Vergabe ---------- */
   const seasonRate = (id: DancerId) => {
     const d = dancers.get(id)!;
     return (d.seasonAssignments ?? 0) / Math.max(1, d.seasonDaysPresent ?? 0);
   };
   const maxSeasonRate = Math.max(1e-9, ...input.dancers.map((d) => seasonRate(d.id)));
+  const cost = (id: DancerId) => W_DAY * load(id) + (W_SEASON * seasonRate(id)) / maxSeasonRate + NOISE * rand();
 
-  const cost = (id: DancerId, paradeId: ParadeId) =>
-    (W_DAY * (dayLoad.get(id) ?? 0)) / Math.max(1, paradesPresent.get(id) ?? 1) +
-    (W_SEASON * seasonRate(id)) / maxSeasonRate +
-    W_SAME_PARADE * (perParade.get(`${paradeId}|${id}`)?.size ?? 0) +
-    NOISE * rand();
+  const open = new Set(
+    slots.filter((s) => !taken.has(sk(s.danceId, s.pos.key)) && !disabled.has(sk(s.danceId, s.pos.key))),
+  );
+  const pool = (s: Slot) => present.filter((id) => feasible(id, s));
 
-  const candidates = (paradeId: ParadeId, danceId: DanceId) =>
-    (input.parades.find((p) => p.id === paradeId)?.present ?? []).filter((id) =>
-      feasible(id, paradeId, danceId),
-    );
-
-  /* ---------- 3. Gierige Vergabe, knappste Besetzung zuerst ---------- */
-  while (open.size > 0) {
-    let best: { k: string; slack: number; tie: number } | null = null;
-    for (const [k, o] of open) {
-      const slack = candidates(o.paradeId, o.danceId).length - o.remaining;
+  while (open.size) {
+    let best: { s: Slot; n: number; tie: number } | null = null;
+    for (const s of open) {
+      const n = pool(s).length;
       const tie = rand();
-      if (!best || slack < best.slack || (slack === best.slack && tie < best.tie))
-        best = { k, slack, tie };
+      const better =
+        !best ||
+        s.pos.prio < best.s.pos.prio ||
+        (s.pos.prio === best.s.pos.prio && (n < best.n || (n === best.n && tie < best.tie)));
+      if (better) best = { s, n, tie };
     }
-    const o = open.get(best!.k)!;
-    const pool = candidates(o.paradeId, o.danceId);
-    if (pool.length === 0) {
-      open.delete(best!.k); // Fehlbestand – wird unten gemeldet
-      continue;
-    }
-    let pick = pool[0];
+    const s = best!.s;
+    open.delete(s);
+    const cands = pool(s);
+    if (!cands.length) continue;
+    let pick = cands[0];
     let pickCost = Infinity;
-    for (const id of pool) {
-      const c = cost(id, o.paradeId);
-      if (c < pickCost) {
-        pickCost = c;
-        pick = id;
-      }
+    for (const id of cands) {
+      const c = cost(id);
+      if (c < pickCost) [pick, pickCost] = [id, c];
     }
-    add({ paradeId: o.paradeId, danceId: o.danceId, dancerId: pick, locked: false });
-    o.remaining -= 1;
-    if (o.remaining === 0) open.delete(best!.k);
+    add({ danceId: s.danceId, dancerId: pick, position: s.pos.key, locked: false });
   }
 
-  /* ---------- 4. Nachbessern: Einsätze von Viel- zu Wenigtänzern verschieben ---------- */
-  const norm = (id: DancerId, delta = 0) =>
-    ((dayLoad.get(id) ?? 0) + delta) / Math.max(1, paradesPresent.get(id) ?? 1);
-
+  /* ---------- 3. Nachbessern: Einsätze von Viel- zu Wenigtänzern verschieben ---------- */
   for (let iter = 0; iter < 500; iter++) {
     let improved = false;
-    const movable = result.filter((a) => !a.locked && inScope(a));
-    // Vielbeschäftigte zuerst betrachten
-    movable.sort((x, y) => norm(y.dancerId) - norm(x.dancerId) || rand() - 0.5);
+    const movable = [...taken.values()].filter((a) => !a.locked);
+    movable.sort((x, y) => load(y.dancerId) - load(x.dancerId) || rand() - 0.5);
     for (const a of movable) {
+      const s = slots.find((x) => x.danceId === a.danceId && x.pos.key === a.position)!;
       const from = a.dancerId;
-      const pool = candidates(a.paradeId, a.danceId).filter((id) => id !== from);
       let bestTo: DancerId | null = null;
-      let bestGain = 0;
-      for (const to of pool) {
-        // Verbesserung, wenn sich die Spanne zwischen beiden verringert.
-        const before = Math.max(norm(from), norm(to));
-        const after = Math.max(norm(from, -1), norm(to, +1));
-        const gain = before - after;
-        if (gain > 1e-9 && (gain > bestGain || (gain === bestGain && rand() < 0.5))) {
-          bestGain = gain;
-          bestTo = to;
-        }
+      for (const to of present) {
+        if (to === from || !feasible(to, s)) continue;
+        if (load(to) + 1 < load(from) && (!bestTo || load(to) < load(bestTo))) bestTo = to;
       }
       if (bestTo) {
         remove(a);
@@ -298,29 +277,58 @@ export function allocateDay(input: AllocInput): AllocResult {
     if (!improved) break;
   }
 
-  /* ---------- 5. Fehlbestände melden ---------- */
-  const shortages: AllocShortage[] = [];
-  for (const p of input.parades)
-    for (const s of p.slots) {
-      const assigned = members.get(key(p.id, s.danceId))?.size ?? 0;
-      if (assigned < s.size) {
-        const eligiblePresent = p.present.filter((id) => eligible.get(id)?.has(s.danceId)).length;
-        shortages.push({
-          paradeId: p.id,
-          danceId: s.danceId,
-          needed: s.size,
-          assigned,
-          missing: s.size - assigned,
-          eligiblePresent,
-        });
+  /* ---------- 4. Innerhalb jeder Rolle in fester Reihenfolge aufrücken ---------- */
+  for (const dance of input.dances) {
+    const f = FORMATIONS[dance.key];
+    if (!f) continue;
+    for (const role of f.roles) {
+      const positions = f.positions
+        .filter((p) => p.role === role.key && !disabled.has(sk(dance.id, p.key)))
+        .sort((a, b) => a.fill - b.fill);
+      const free = positions.filter((p) => !taken.get(sk(dance.id, p.key))?.locked);
+      const people = free.map((p) => taken.get(sk(dance.id, p.key))).filter((a): a is AllocAssignment => !!a && !a.locked);
+      if (!people.length) continue;
+      people.forEach(remove);
+      const ids = people.map((p) => p.dancerId);
+      const capable = (id: DancerId) => !!dancers.get(id)?.tiefschritt;
+      const place = (p: Position, id: DancerId) => {
+        add({ danceId: dance.id, dancerId: id, position: p.key, locked: false });
+        ids.splice(ids.indexOf(id), 1);
+      };
+      // Die vordersten Positionen bekommen so viele Personen, wie da sind.
+      const used = free.slice(0, ids.length);
+      // Tiefschritt-Positionen zuerst mit fähigen Tänzern besetzen …
+      for (const p of used.filter((p) => p.tiefschritt)) {
+        const id = ids.find(capable);
+        if (id) place(p, id);
+      }
+      // … dann die übrigen, wer Tiefschritte kann, möglichst zuletzt.
+      ids.sort((a, b) => Number(capable(a)) - Number(capable(b)));
+      for (const p of free) {
+        if (!ids.length) break;
+        if (taken.has(sk(dance.id, p.key)) || p.tiefschritt) continue;
+        place(p, ids[0]);
+      }
+      // Rest (nur möglich, wenn eine Tiefschritt-Position frei blieb): dorthin, wo es passt.
+      for (const p of free) {
+        if (!ids.length) break;
+        if (taken.has(sk(dance.id, p.key))) continue;
+        const id = ids.find((x) => !p.tiefschritt || capable(x));
+        if (id) place(p, id);
       }
     }
+  }
 
-  return {
-    assignments: result,
-    shortages,
-    dayLoad: Object.fromEntries(dayLoad),
-    seed,
-    warnings,
-  };
+  /* ---------- 5. Fehlbestände: unbesetzte Pflichtpositionen ---------- */
+  const shortages: AllocShortage[] = [];
+  for (const dance of input.dances) {
+    const missing = (FORMATIONS[dance.key]?.positions ?? []).filter(
+      (p) => p.prio === 0 && !disabled.has(sk(dance.id, p.key)) && !taken.has(sk(dance.id, p.key)),
+    );
+    if (missing.length) shortages.push({ danceId: dance.id, missing: missing.length, positions: missing.map((p) => p.label) });
+  }
+
+  const dayLoad: Record<DancerId, number> = {};
+  for (const a of taken.values()) dayLoad[a.dancerId] = (dayLoad[a.dancerId] ?? 0) + 1;
+  return { assignments: [...taken.values()], shortages, dayLoad, seed, warnings };
 }

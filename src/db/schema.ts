@@ -67,6 +67,12 @@ export const dancers = pgTable("dancers", {
   lastName: text("last_name").notNull(),
   /** Zugehörigkeit / Funktion, z. B. "Korps", "Fußkorps", "Regimentstochter". */
   role: text("role"),
+  /** Korps: fk_goldhelm, fk_dreispitz, reiterkorps, reservekorps, suite (siehe lib/formations). */
+  korps: text("korps"),
+  /** Abweichende Tanzgruppe ("tanzt als"), z. B. Reservekorps tanzt als Fußkorps; "none" = tanzt nicht. */
+  dancesAs: text("dances_as"),
+  /** Kann Tiefschritte (Pflicht für bestimmte Positionen im Fußkorpstanz). */
+  tiefschritt: boolean("tiefschritt").notNull().default(false),
   /** Besondere Einschränkungen (Freitext, z. B. "nur vormittags"). */
   restrictions: text("restrictions"),
   /** Abweichende Höchstzahl Tänze pro Aufzug (null = Standard aus Einstellungen). */
@@ -202,12 +208,15 @@ export const assignments = pgTable(
     dancerId: uuid("dancer_id")
       .notNull()
       .references(() => dancers.id, { onDelete: "cascade" }),
+    /** Position in der Startformation (siehe lib/formations). */
+    position: text("position"),
     /** Gesperrte Einträge werden von keiner automatischen Auslosung verändert. */
     locked: boolean("locked").notNull().default(false),
     source: text("source", { enum: ["auto", "manual"] }).notNull(),
   },
   (t) => [
     unique("assignment_unique").on(t.paradeId, t.danceId, t.dancerId),
+    unique("assignment_position_unique").on(t.paradeId, t.danceId, t.position),
     index("assignments_parade_idx").on(t.paradeId),
   ],
 );

@@ -15,6 +15,13 @@
       "when": 1797282456706,
       "tag": "0001_push",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797322831293,
+      "tag": "0002_formationen",
+      "breakpoints": true
     }
   ]
 }

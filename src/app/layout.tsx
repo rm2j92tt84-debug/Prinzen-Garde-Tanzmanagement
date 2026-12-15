@@ -6,7 +6,7 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-playfair", weight: ["600", "700"] });
 
 export const metadata: Metadata = {
-  title: "Prinzengarde Köln – Tanzmanagement",
+  title: "Prinzen-Garde Köln – Tanzmanagement",
   description: "Tanzeinteilung für die Aufzugstage",
 };
 

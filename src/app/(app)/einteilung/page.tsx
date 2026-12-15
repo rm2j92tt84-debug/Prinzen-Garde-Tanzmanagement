@@ -9,13 +9,21 @@ import { DaySwitcher } from "@/components/day-switcher";
 import { PushHint } from "@/components/push";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Card, EmptyState, LinkButton, inputClass, cn } from "@/components/ui";
-import { addAssignment, removeAssignment, replaceAssignment } from "../actions";
+import { Stage, groupDot, type StageSeat } from "@/components/stage";
+import { FORMATIONS, GROUPS, KORPS, effectiveGroup, positionOf, type Group } from "@/lib/formations";
+import { getSettings } from "@/lib/settings";
+import { clearPosition, setPosition } from "../actions";
 
-const shortName = (n: string) => n.replace("Tanz der ", "").replace("-Tanz", "");
+const shortName = (n: string) => n.replace("Tanz der ", "");
+const short = (d: { firstName: string; lastName: string }) => `${d.firstName} ${d.lastName.charAt(0)}.`;
 
-type Member = { assignmentId?: string; dancerId: string; manual?: boolean };
+type Member = { dancerId: string; position: string | null; manual?: boolean };
 
-export default async function AssignmentPage({ searchParams }: { searchParams: Promise<{ tag?: string; tanz?: string; msg?: string; tone?: string }> }) {
+export default async function AssignmentPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tag?: string; tanz?: string; pos?: string; msg?: string; tone?: string }>;
+}) {
   const user = await requireUser();
   const isAdmin = user.role === "admin";
   const sp = await searchParams;
@@ -34,51 +42,114 @@ export default async function AssignmentPage({ searchParams }: { searchParams: P
   const today = new Date().toISOString().slice(0, 10);
   const day = days.find((d) => d.id === sp.tag) ?? days.find((d) => d.date >= today) ?? days[days.length - 1];
   const dance = dances.find((d) => d.key === sp.tanz) ?? dances[0];
+  const formation = FORMATIONS[dance.key];
   const self = `/einteilung?tag=${day.id}&tanz=${dance.key}`;
   const loaded = (await loadDay(day.id))!;
   const parade = loaded.parades[0];
 
   // Admin sieht den aktuellen Stand, Tänzer den zuletzt veröffentlichten.
-  let members: Member[] | null = null;
-  let size = 0;
-  let myDances = new Set<number>();
+  let all: Member[] | null = null;
+  let allDances: { danceId: number; dancerId: string; position: string | null }[] = [];
   if (isAdmin) {
-    size = parade.slots.find((s) => s.danceId === dance.id)?.size ?? 0;
-    members = parade.assignments
-      .filter((a) => a.danceId === dance.id)
-      .map((a) => ({ assignmentId: a.id, dancerId: a.dancerId, manual: a.source === "manual" }));
+    allDances = parade.assignments.map((a) => ({ danceId: a.danceId, dancerId: a.dancerId, position: a.position }));
+    all = parade.assignments.filter((a) => a.danceId === dance.id).map((a) => ({ dancerId: a.dancerId, position: a.position, manual: a.source === "manual" }));
   } else {
     const [pub] = await db.select().from(schema.publications).where(eq(schema.publications.dayId, day.id)).orderBy(desc(schema.publications.version)).limit(1);
     const snap = pub?.snapshot as Snapshot | undefined;
     if (snap) {
-      const all = snap.parades.flatMap((p) => p.assignments);
-      members = [...new Set(all.filter((a) => a.danceId === dance.id).map((a) => a.dancerId))].map((dancerId) => ({ dancerId }));
-      myDances = new Set(all.filter((a) => a.dancerId === user.dancerId).map((a) => a.danceId));
+      allDances = snap.parades.flatMap((p) => p.assignments).map((a) => ({ ...a, position: a.position ?? null }));
+      all = allDances.filter((a) => a.danceId === dance.id).map((a) => ({ dancerId: a.dancerId, position: a.position }));
     }
   }
+  const myDances = allDances.filter((a) => a.dancerId === user.dancerId);
 
-  const ids = [...new Set([...loaded.attendance, ...(members ?? []).map((m) => m.dancerId)])];
+  const ids = [...new Set([...loaded.attendance, ...allDances.map((m) => m.dancerId)])];
   const people = ids.length ? await db.select().from(schema.dancers).where(inArray(schema.dancers.id, ids)) : [];
-  const nameOf = (id: string) => {
-    const d = people.find((p) => p.id === id);
-    return d ? `${d.firstName} ${d.lastName}` : "—";
+  const person = new Map(people.map((p) => [p.id, p]));
+  const groupOf = (id: string) => {
+    const d = person.get(id);
+    return d ? effectiveGroup(d.korps, d.dancesAs) : null;
   };
-  const sorted = (members ?? []).sort((a, b) => nameOf(a.dancerId).localeCompare(nameOf(b.dancerId)));
 
-  // Kandidaten für Admin: anwesend, berechtigt, noch nicht in diesem Tanz – wer heute wenig tanzt, zuerst.
-  const elig = isAdmin && ids.length ? await db.select().from(schema.dancerDances).where(inArray(schema.dancerDances.dancerId, ids)) : [];
-  const load = (id: string) => parade.assignments.filter((a) => a.dancerId === id).length;
-  const candidates = isAdmin
-    ? parade.present
-        .filter((id) => elig.some((e) => e.dancerId === id && e.danceId === dance.id) && !sorted.some((m) => m.dancerId === id))
-        .sort((a, b) => load(a) - load(b) || nameOf(a).localeCompare(nameOf(b)))
+  const seats: StageSeat[] = formation
+    ? formation.positions.map((p) => {
+        const m = all?.find((x) => x.position === p.key);
+        const d = m && person.get(m.dancerId);
+        return m
+          ? { key: p.key, dancerId: m.dancerId, name: d ? short(d) : "—", group: groupOf(m.dancerId), manual: m.manual }
+          : { key: p.key, missing: p.prio === 0, inactive: p.prio !== 0 };
+      })
     : [];
-  const options = candidates.map((id) => (
-    <option key={id} value={id}>
-      {nameOf(id)} ({load(id) ? `tanzt schon ${load(id)}×` : "noch frei"})
-    </option>
-  ));
-  const missing = Math.max(0, size - sorted.length);
+  const missing = seats.filter((s) => s.missing).length;
+  const filled = seats.filter((s) => s.name).length;
+  const legacy = (all ?? []).filter((m) => !m.position); // Veröffentlichung vor Einführung der Formationen
+
+  /* ---------- Admin: ausgewählte Position bearbeiten ---------- */
+  const selected = isAdmin ? positionOf(dance.key, sp.pos) : undefined;
+  let editor: React.ReactNode = null;
+  if (selected && all) {
+    const { positionRules } = await getSettings();
+    const allowed = positionRules[dance.key]?.[selected.role] ?? [];
+    const elig = ids.length ? await db.select().from(schema.dancerDances).where(inArray(schema.dancerDances.dancerId, ids)) : [];
+    const current = all.find((m) => m.position === selected.key);
+    const load = (id: string) => parade.assignments.filter((a) => a.dancerId === id).length;
+    const candidates = parade.present
+      .filter((id) => {
+        const d = person.get(id);
+        const g = groupOf(id);
+        return (
+          d?.active &&
+          id !== current?.dancerId &&
+          g && allowed.includes(g) &&
+          (!selected.tiefschritt || d.tiefschritt) &&
+          elig.some((e) => e.dancerId === id && e.danceId === dance.id)
+        );
+      })
+      .sort((a, b) => load(a) - load(b) || short(person.get(a)!).localeCompare(short(person.get(b)!)));
+    const back = `${self}&pos=${selected.key}`;
+    editor = (
+      <Card id="bearbeiten" className="mt-4 border-gold-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-beige-200 bg-beige-50 px-5 py-3">
+          <div>
+            <h2 className="font-display text-lg font-bold text-garde-800">
+              {selected.label} {selected.tiefschritt && <span className="text-sm font-normal">· Tiefschritte</span>}
+            </h2>
+            <p className="text-xs text-muted">Erlaubt: {allowed.map((g) => GROUPS[g]).join(", ") || "niemand (siehe Regeln)"}</p>
+          </div>
+          <Link href={self} scroll={false} className="text-sm text-muted hover:text-garde-700">Schließen ✕</Link>
+        </div>
+        <div className="space-y-3 p-5 text-sm">
+          <div>
+            Aktuell: <strong>{current ? `${person.get(current.dancerId)?.firstName} ${person.get(current.dancerId)?.lastName}` : "frei"}</strong>
+          </div>
+          <form action={setPosition.bind(null, day.id, dance.id, selected.key)} className="flex flex-col gap-2 sm:flex-row">
+            <input type="hidden" name="returnTo" value={back} />
+            <select name="dancerId" required defaultValue="" className={inputClass}>
+              <option value="" disabled>{candidates.length ? "Person wählen …" : "Niemand Passendes anwesend"}</option>
+              {candidates.map((id) => {
+                const d = person.get(id)!;
+                const other = all.find((m) => m.dancerId === id);
+                const pos = other && positionOf(dance.key, other.position);
+                return (
+                  <option key={id} value={id}>
+                    {d.firstName} {d.lastName} · {d.korps ? KORPS[d.korps as keyof typeof KORPS] : "–"} ·{" "}
+                    {pos ? `wechselt von ${pos.label}` : load(id) ? `tanzt heute ${load(id)}×` : "noch frei"}
+                  </option>
+                );
+              })}
+            </select>
+            <ConfirmButton disabled={!candidates.length}>{current ? "Austauschen" : "Einsetzen"}</ConfirmButton>
+          </form>
+          {current && (
+            <form action={clearPosition.bind(null, day.id, dance.id, selected.key)}>
+              <input type="hidden" name="returnTo" value={self} />
+              <ConfirmButton variant="secondary" size="sm">Position leeren</ConfirmButton>
+            </form>
+          )}
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <>
@@ -97,82 +168,71 @@ export default async function AssignmentPage({ searchParams }: { searchParams: P
             key={d.id}
             href={`/einteilung?tag=${day.id}&tanz=${d.key}`}
             className={cn(
-              "relative rounded-xl border px-2 py-3 text-center text-sm font-semibold transition-colors sm:col-span-1",
+              "relative rounded-xl border px-1 py-3 text-center text-xs font-semibold transition-colors sm:col-span-1 sm:text-sm",
               i < 3 ? "col-span-2" : "col-span-3",
               d.id === dance.id ? "border-garde-700 bg-garde-700 text-white shadow" : "border-beige-300 bg-white text-garde-800 hover:bg-beige-100",
             )}
           >
             {shortName(d.name)}
-            {myDances.has(d.id) && <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-gold-500" title="Hier bist du eingeteilt" />}
+            {myDances.some((m) => m.danceId === d.id) && <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-gold-500" title="Hier bist du eingeteilt" />}
           </Link>
         ))}
       </nav>
+
+      {!isAdmin && myDances.length > 0 && (
+        <Card className="mt-4 border-gold-400 bg-gold-300/20 px-5 py-3 text-sm">
+          <div className="font-semibold text-garde-800">Deine Tänze an diesem Tag</div>
+          <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+            {dances
+              .filter((d) => myDances.some((m) => m.danceId === d.id))
+              .map((d) => {
+                const pos = positionOf(d.key, myDances.find((m) => m.danceId === d.id)?.position);
+                return (
+                  <li key={d.id}>
+                    <Link href={`/einteilung?tag=${day.id}&tanz=${d.key}`} className="hover:underline">
+                      {d.name}
+                      {pos && <span className="text-muted"> · {pos.label}{pos.tiefschritt ? " (Tiefschritte)" : ""}</span>}
+                    </Link>
+                  </li>
+                );
+              })}
+          </ul>
+        </Card>
+      )}
 
       <Card className="mt-4 overflow-hidden">
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-beige-200 bg-beige-50 px-5 py-3">
           <div>
             <h1 className="font-display text-xl font-bold text-garde-800">{dance.name}</h1>
-            <p className="text-sm text-muted">{formatDate(day.date)}</p>
+            <p className="text-sm text-muted">{formatDate(day.date)}{formation && ` · ${formation.description}`}</p>
           </div>
-          {members && <span className="text-sm text-muted">{sorted.length} Tänzer{isAdmin && size ? ` von ${size}` : ""}</span>}
+          {all && <span className="text-sm text-muted">{filled} Tänzer{isAdmin && missing ? ` · ${missing} Pflichtplätze frei` : ""}</span>}
         </div>
-        {!members ? (
+        {!all ? (
           <EmptyState>Die Einteilung für diesen Tag folgt.</EmptyState>
-        ) : sorted.length === 0 && missing === 0 ? (
-          <EmptyState>Niemand eingeteilt.</EmptyState>
         ) : (
-          <div className="p-5">
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {sorted.map((m) =>
-                isAdmin ? (
-                  <li key={m.assignmentId} className="flex items-center rounded-lg border border-beige-300 bg-beige-50">
-                    <details className="relative flex-1">
-                      <summary className="cursor-pointer list-none px-4 py-2.5 font-medium hover:text-garde-700" title="Tauschen">
-                        {nameOf(m.dancerId)} {m.manual && <span className="text-xs text-gold-600" title="manuell geändert">✎</span>}
-                      </summary>
-                      <form action={replaceAssignment.bind(null, m.assignmentId!)} className="absolute left-0 z-10 mt-1 w-72 space-y-2 rounded-lg border border-beige-200 bg-white p-3 shadow-lg">
-                        <input type="hidden" name="returnTo" value={self} />
-                        <div className="text-xs text-muted">{nameOf(m.dancerId)} austauschen gegen:</div>
-                        <select name="dancerId" required defaultValue="" className={inputClass}>
-                          <option value="" disabled>{candidates.length ? "Person wählen …" : "Niemand verfügbar"}</option>
-                          {options}
-                        </select>
-                        <ConfirmButton size="sm" className="w-full" disabled={!candidates.length}>Austauschen</ConfirmButton>
-                      </form>
-                    </details>
-                    <form action={removeAssignment.bind(null, m.assignmentId!)}>
-                      <input type="hidden" name="returnTo" value={self} />
-                      <button className="border-l border-beige-300 px-3 py-2.5 text-muted hover:text-garde-700" title="Entfernen" aria-label={`${nameOf(m.dancerId)} entfernen`}>✕</button>
-                    </form>
-                  </li>
-                ) : (
-                  <li
-                    key={m.dancerId}
-                    className={cn(
-                      "rounded-lg border px-4 py-2.5",
-                      m.dancerId === user.dancerId ? "border-gold-500 bg-gold-300/40 font-bold text-garde-800" : "border-beige-300 bg-beige-50",
-                    )}
-                  >
-                    {nameOf(m.dancerId)} {m.dancerId === user.dancerId && <span className="text-sm font-normal">(du)</span>}
-                  </li>
-                ),
-              )}
-            </ul>
-            {isAdmin && missing > 0 && (
-              <form action={addAssignment.bind(null, parade.id, dance.id)} className="mt-3 flex gap-2">
-                <input type="hidden" name="returnTo" value={self} />
-                <select name="dancerId" required defaultValue="" className={cn(inputClass, "border-dashed border-garde-600")}>
-                  <option value="" disabled>{candidates.length ? `+ Person hinzufügen (${missing} ${missing === 1 ? "Platz" : "Plätze"} frei)` : `${missing} fehlt – niemand Berechtigtes verfügbar`}</option>
-                  {options}
-                </select>
-                <ConfirmButton variant="secondary" disabled={!candidates.length}>OK</ConfirmButton>
-              </form>
+          <div className="space-y-3 p-3 sm:p-5">
+            {formation && <Stage formation={formation} seats={seats} me={user.dancerId} linkFor={isAdmin ? (k) => `${self}&pos=${k}#bearbeiten` : undefined} selected={selected?.key} />}
+            {legacy.length > 0 && (
+              <p className="text-sm">Ohne Position eingeteilt: {legacy.map((m) => (person.get(m.dancerId) ? short(person.get(m.dancerId)!) : "—")).join(", ")}</p>
             )}
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+              {(Object.keys(GROUPS) as Group[]).map((g) => (
+                <span key={g} className="flex items-center gap-1.5">
+                  <span className={cn("inline-block h-3 w-3 rounded-sm", groupDot[g])} /> {GROUPS[g]}
+                </span>
+              ))}
+              <span>⤓ Tiefschritte</span>
+              {isAdmin && <span>✎ manuell gesetzt</span>}
+            </div>
           </div>
         )}
       </Card>
-      {isAdmin && members && members.length + missing > 0 && (
-        <p className="mt-3 text-xs text-muted">Auf einen Namen tippen zum Tauschen. Änderungen werden sofort veröffentlicht; betroffene Tänzer erhalten eine Push-Nachricht.</p>
+      {editor}
+      {isAdmin && all && (
+        <p className="mt-3 text-xs text-muted">
+          Auf eine Position tippen, um sie zu besetzen oder zu tauschen. Gestrichelte Plätze sind frei bzw. werden nur bei genug Tänzern besetzt. Änderungen werden sofort veröffentlicht; betroffene Tänzer erhalten eine Push-Nachricht.
+        </p>
       )}
     </>
   );

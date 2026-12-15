@@ -51,7 +51,7 @@ export function AttendanceEditor({
     });
 
   const visible = dancers.filter((d) => `${d.firstName} ${d.lastName} ${d.role ?? ""}`.toLowerCase().includes(filter.toLowerCase()));
-  const groups = [...new Set(visible.map((d) => d.role ?? "Ohne Funktion"))].sort();
+  const groups = [...new Set(visible.map((d) => d.role ?? "Ohne Korps"))].sort();
   const unresolved = results?.filter((r) => r.status === "unsicher" || r.status === "unbekannt").length ?? 0;
 
   return (
@@ -135,7 +135,7 @@ export function AttendanceEditor({
                   <div className="mb-1 text-xs font-semibold tracking-wide text-gold-600 uppercase">{g}</div>
                   <div className="grid gap-1 sm:grid-cols-2">
                     {visible
-                      .filter((d) => (d.role ?? "Ohne Funktion") === g)
+                      .filter((d) => (d.role ?? "Ohne Korps") === g)
                       .map((d) => (
                         <label key={d.id} className={cn("flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm", present.has(d.id) ? "border-gold-400 bg-beige-100" : "border-beige-200")}>
                           <input type="checkbox" checked={present.has(d.id)} onChange={() => toggle(d.id)} className="accent-garde-700" />
