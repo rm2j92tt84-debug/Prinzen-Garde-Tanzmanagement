@@ -12,6 +12,9 @@ export type StageSeat = {
   missing?: boolean;
   /** Optionale Position, die gerade nicht besetzt wird (nur für Admins sichtbar). */
   inactive?: boolean;
+  /** Führungsposition (nur Tanzerfahrene). */
+  lead?: boolean;
+  tiefschritt?: boolean;
 };
 
 const groupStyle: Record<Group, string> = {
@@ -28,7 +31,7 @@ export const groupDot: Record<Group, string> = {
   suite: "bg-white border border-beige-300",
 };
 
-/** Bühnenansicht einer Startformation: oben Elferrat, unten Zuschauer, links Reiter-, rechts Kommandantenseite. */
+/** Bühnenansicht einer Startformation: oben Zuschauer, unten Elferrat, links Reiter-, rechts Kommandantenseite. */
 export function Stage({
   formation,
   seats,
@@ -49,7 +52,7 @@ export function Stage({
       <p className="mb-1 text-center text-[11px] text-muted sm:hidden">← zum Verschieben seitlich wischen →</p>
       <div className="overflow-x-auto">
       <div className="min-w-[600px] overflow-hidden rounded-xl border border-beige-300 bg-beige-50">
-        <div className="bg-beige-200 py-1.5 text-center text-[11px] font-bold tracking-[0.2em] text-garde-800 uppercase">▲ Hinten · Elferrat ▲</div>
+        <div className="bg-garde-800 py-1.5 text-center text-[11px] font-bold tracking-[0.2em] text-gold-300 uppercase">Vorne · Zuschauer</div>
         <div className="flex">
           <SideLabel>Reiterseite</SideLabel>
           <div
@@ -68,7 +71,10 @@ export function Stage({
                 <>
                   <div className="flex items-center justify-between gap-1 text-[9px] leading-none font-semibold tracking-wide uppercase opacity-70">
                     <span className="truncate">{p.label}</span>
-                    {p.tiefschritt && <span title="Tiefschritte">⤓</span>}
+                    <span className="shrink-0">
+                      {s.lead && <span title="Führung – nur Tanzerfahrene">★</span>}
+                      {s.tiefschritt && <span title="Tiefschritte">⤓</span>}
+                    </span>
                   </div>
                   <div className="mt-0.5 truncate text-[11px] font-semibold tracking-tight sm:text-xs sm:tracking-normal" title={s.name}>
                     {s.name ?? (s.missing ? "frei" : "+")}
@@ -99,7 +105,7 @@ export function Stage({
           </div>
           <SideLabel>Kommandantenseite</SideLabel>
         </div>
-        <div className="bg-garde-800 py-1.5 text-center text-[11px] font-bold tracking-[0.2em] text-gold-300 uppercase">▼ Vorne · Zuschauer ▼</div>
+        <div className="bg-beige-200 py-1.5 text-center text-[11px] font-bold tracking-[0.2em] text-garde-800 uppercase">Hinten · Elferrat</div>
       </div>
       </div>
     </div>

@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { allocateDay, type AllocShortage } from "@/lib/allocation/engine";
-import { FORMATIONS, effectiveGroup, positionOf } from "@/lib/formations";
+import { FORMATIONS, activeVariant, effectiveGroup, positionOf } from "@/lib/formations";
 import type { Snapshot } from "@/lib/published";
 import { getSettings } from "@/lib/settings";
 import { audit } from "@/lib/audit";
@@ -127,6 +127,7 @@ export async function runAllocation(dayId: string, userId: string): Promise<RunR
       id: d.id,
       group: effectiveGroup(d.korps, d.dancesAs),
       tiefschritt: d.tiefschritt,
+      erfahren: d.erfahren,
       eligible: elig.filter((e) => e.dancerId === d.id).map((e) => e.danceId),
       maxPerDay: d.maxDancesPerParade,
       seasonAssignments: stats.assignments.get(d.id) ?? 0,
@@ -134,6 +135,7 @@ export async function runAllocation(dayId: string, userId: string): Promise<RunR
     })),
     present: parade.present.filter((id) => active.some((d) => d.id === id)),
     rules: settings.positionRules,
+    special: settings.special,
     existing: parade.assignments
       .filter((a) => a.position)
       .map((a) => ({ danceId: a.danceId, dancerId: a.dancerId, position: a.position!, locked: a.locked })),
@@ -174,15 +176,16 @@ export async function markChanged(dayId: string, tx: Parameters<Parameters<typeo
     .where(eq(schema.paradeDays.id, dayId));
 }
 
-/** Unbesetzte Pflichtpositionen je Tanz (für Anzeige). */
+/** Offene Plätze je Tanz: Besetzung, die zu den eingeteilten Positionen gehört, aber nicht voll ist. */
 export function computeShortages(loaded: LoadedDay, dances: { id: number; key: string }[]) {
   const parade = loaded.parades[0];
   const out: { danceId: number; missing: number }[] = [];
   for (const d of dances) {
-    const filled = new Set(parade.assignments.filter((a) => a.danceId === d.id).map((a) => a.position));
-    // Nur Pflichtpositionen zählen; optionale (z. B. Mittelblock Exerzieren) nicht.
-    const core = (FORMATIONS[d.key]?.positions ?? []).filter((p) => p.prio === 0);
-    const missing = core.filter((p) => !filled.has(p.key)).length;
+    const f = FORMATIONS[d.key];
+    if (!f) continue;
+    const filled = new Set(parade.assignments.filter((a) => a.danceId === d.id && a.position).map((a) => a.position!));
+    const v = activeVariant(f, filled);
+    const missing = v ? v.positions.filter((p) => !filled.has(p)).length : 0;
     if (missing) out.push({ danceId: d.id, missing });
   }
   return out;

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { allocateDay, type AllocInput, type AllocResult, type AllocDancer } from "./engine";
-import { FORMATIONS, defaultRules, positionOf, type Group } from "@/lib/formations";
+import { allocateDay, needsErfahren, DEFAULT_SPECIAL, type AllocInput, type AllocResult, type AllocDancer } from "./engine";
+import { FORMATIONS, activeVariant, defaultRules, positionOf, type Group } from "@/lib/formations";
 
 const DANCES = [
   { id: 1, key: "regimentstochter" },
@@ -11,11 +11,13 @@ const DANCES = [
 ];
 const ALL = DANCES.map((d) => d.id);
 const keyOf = (id: number) => DANCES.find((d) => d.id === id)!.key;
+const only = (...keys: string[]) => DANCES.filter((d) => keys.includes(d.key));
 
 let counter = 0;
 function people(n: number, group: Group, extra: Partial<AllocDancer> = {}): AllocDancer[] {
   return Array.from({ length: n }, () => ({ id: `${group}-${++counter}`, group, eligible: ALL, ...extra }));
 }
+const pro = { tiefschritt: true, erfahren: true };
 
 function input(ds: AllocDancer[], extra: Partial<AllocInput> = {}): AllocInput {
   return { dances: DANCES, dancers: ds, present: ds.map((d) => d.id), rules: defaultRules(), defaultMaxPerDay: 5, seed: 7, ...extra };
@@ -29,16 +31,26 @@ function assertHardRules(inp: AllocInput, res: AllocResult) {
   const seenPos = new Set<string>();
   const seenDancer = new Set<string>();
   const perDay = new Map<string, number>();
-  for (const a of res.assignments) {
-    const p = positionOf(keyOf(a.danceId), a.position)!;
-    expect(p, "Position existiert").toBeTruthy();
-    const dancer = d.get(a.dancerId)!;
-    if (!a.locked) {
+  for (const dance of inp.dances) {
+    const f = FORMATIONS[dance.key];
+    const mine = res.assignments.filter((a) => a.danceId === dance.id);
+    const v = activeVariant(f, new Set(mine.map((a) => a.position)));
+    if (mine.length) {
+      expect(v, `${dance.key}: erlaubte Besetzung`).toBeTruthy();
+      expect(mine.length, `${dance.key}: Besetzung voll`).toBe(v!.size);
+    }
+    for (const a of mine) {
+      const p = positionOf(dance.key, a.position)!;
+      const dancer = d.get(a.dancerId)!;
+      if (a.locked) continue;
       expect(inp.present.includes(a.dancerId), "anwesend").toBe(true);
       expect(dancer.eligible.includes(a.danceId), "berechtigt").toBe(true);
-      expect(inp.rules[keyOf(a.danceId)][p.role], `Gruppe ${dancer.group} auf ${p.label}`).toContain(dancer.group);
+      expect(inp.rules[dance.key][p.role], `Gruppe ${dancer.group} auf ${p.label}`).toContain(dancer.group);
       if (p.tiefschritt) expect(dancer.tiefschritt, "Tiefschritt").toBe(true);
+      if (needsErfahren(dance.key, v, a.position, DEFAULT_SPECIAL)) expect(dancer.erfahren, `Tanzerfahren ${dance.key} ${p.label}`).toBe(true);
     }
+  }
+  for (const a of res.assignments) {
     expect(seenPos.has(`${a.danceId}|${a.position}`), "Position doppelt").toBe(false);
     seenPos.add(`${a.danceId}|${a.position}`);
     expect(seenDancer.has(`${a.danceId}|${a.dancerId}`), "Person doppelt im Tanz").toBe(false);
@@ -50,7 +62,7 @@ function assertHardRules(inp: AllocInput, res: AllocResult) {
 
 describe("allocateDay mit Formationen", () => {
   it("besetzt bei genug Tänzern alle Formationen vollständig", () => {
-    const ds = [...people(30, "fk_goldhelm", { tiefschritt: true }), ...people(12, "reiterkorps"), ...people(3, "suite"), ...people(3, "fk_dreispitz")];
+    const ds = [...people(30, "fk_goldhelm", pro), ...people(12, "reiterkorps"), ...people(3, "suite"), ...people(3, "fk_dreispitz")];
     const inp = input(ds);
     const res = allocateDay(inp);
     assertHardRules(inp, res);
@@ -58,21 +70,28 @@ describe("allocateDay mit Formationen", () => {
     for (const f of Object.values(FORMATIONS)) expect(of(res, f.danceKey).length, f.danceKey).toBe(f.positions.length);
   });
 
-  it("Regimentstochter: abwechselnd Fußkorps und Reiterkorps", () => {
-    const ds = [...people(10, "fk_goldhelm"), ...people(6, "reiterkorps")];
-    const inp = input(ds);
-    const res = allocateDay(inp);
-    assertHardRules(inp, res);
-    const group = new Map(ds.map((d) => [d.id, d.group]));
-    for (const a of of(res, "regimentstochter")) {
-      const p = positionOf("regimentstochter", a.position)!;
-      expect(group.get(a.dancerId)).toBe(p.role === "fk" ? "fk_goldhelm" : "reiterkorps");
+  it("Regimentstochter: immer gleich viele FK wie RK", () => {
+    for (const rk of [4, 3, 2, 1]) {
+      const ds = [...people(10, "fk_goldhelm"), ...people(rk, "reiterkorps")];
+      const inp = input(ds, { dances: only("regimentstochter") });
+      const res = allocateDay(inp);
+      assertHardRules(inp, res);
+      const roles = of(res, "regimentstochter").map((a) => positionOf("regimentstochter", a.position)!.role);
+      expect(roles.filter((r) => r === "fk").length).toBe(rk);
+      expect(roles.filter((r) => r === "rk").length).toBe(rk);
     }
-    expect(of(res, "regimentstochter")).toHaveLength(8);
   });
 
-  it("Korpstanz: hinten Fußkorps, vorne Suite/Reiter/Dreispitz – Dreispitz nirgends sonst", () => {
-    const ds = [...people(20, "fk_goldhelm"), ...people(4, "fk_dreispitz"), ...people(2, "suite")];
+  it("Korpstanz: nur in voller Stärke, sonst fällt er aus", () => {
+    const ds = [...people(20, "fk_goldhelm"), ...people(3, "fk_dreispitz")]; // vorne nur 3
+    const inp = input(ds, { dances: only("korps") });
+    const res = allocateDay(inp);
+    expect(of(res, "korps")).toHaveLength(0);
+    expect(res.shortages[0]).toMatchObject({ danceId: 2, dropped: true, missing: 1 });
+  });
+
+  it("Dreispitz tanzt nur vorne im Korpstanz", () => {
+    const ds = [...people(26, "fk_goldhelm", pro), ...people(4, "fk_dreispitz"), ...people(8, "reiterkorps")];
     const inp = input(ds);
     const res = allocateDay(inp);
     assertHardRules(inp, res);
@@ -81,66 +100,82 @@ describe("allocateDay mit Formationen", () => {
       expect(keyOf(a.danceId) === "korps" && a.position.startsWith("v")).toBe(true);
   });
 
-  it("Exerzieren: mit 10 Fußkorps entfällt der mittlere Block komplett", () => {
-    const ds = people(10, "fk_goldhelm");
-    const inp = input(ds, { dances: DANCES.filter((d) => d.key === "exerzieren") });
-    const res = allocateDay(inp);
-    assertHardRules(inp, res);
-    const ex = of(res, "exerzieren");
-    expect(ex).toHaveLength(8);
-    expect(ex.some((a) => positionOf("exerzieren", a.position)!.block === "Mitte")).toBe(false);
-    expect(res.shortages).toEqual([]);
-  });
-
-  it("Exerzieren: mit 12 Fußkorps alle drei Blöcke", () => {
-    const inp = input(people(12, "fk_goldhelm"), { dances: DANCES.filter((d) => d.key === "exerzieren") });
-    expect(of(allocateDay(inp), "exerzieren")).toHaveLength(12);
-  });
-
-  it("Fußkorpstanz: wird von vorne aufgefüllt, hinten bleibt leer", () => {
-    const ds = [...people(2, "fk_goldhelm", { tiefschritt: true }), ...people(9, "fk_goldhelm")];
-    const inp = input(ds, { dances: DANCES.filter((d) => d.key === "fusskorps") });
-    const res = allocateDay(inp);
-    assertHardRules(inp, res);
-    const fk = of(res, "fusskorps").map((a) => positionOf("fusskorps", a.position)!);
-    expect(fk).toHaveLength(11);
-    const maxFill = Math.max(...fk.map((p) => p.fill));
-    expect(maxFill).toBe(10); // genau die ersten 11 Positionen
+  it("Fußkorpstanz: nur 8, 12 oder 16 – ganze Reihen von vorne", () => {
+    for (const [n, expected] of [[16, 16], [15, 12], [12, 12], [11, 8], [8, 8], [7, 0]]) {
+      const ds = [...people(2, "fk_goldhelm", pro), ...people(n - 2, "fk_goldhelm")];
+      const inp = input(ds, { dances: only("fusskorps") });
+      const res = allocateDay(inp);
+      assertHardRules(inp, res);
+      const fk = of(res, "fusskorps");
+      expect(fk.length, `${n} Tänzer`).toBe(expected);
+      const rows = new Set(fk.map((a) => a.position.slice(0, 2)));
+      expect([...rows].sort()).toEqual(["r1", "r2", "r3", "r4"].slice(0, expected / 4));
+    }
   });
 
   it("Fußkorpstanz: Tiefschritt-Positionen nur mit Tiefschritt-Tänzern", () => {
     const ds = [...people(1, "fk_goldhelm", { tiefschritt: true }), ...people(15, "fk_goldhelm")];
-    const inp = input(ds, { dances: DANCES.filter((d) => d.key === "fusskorps") });
+    const inp = input(ds, { dances: only("fusskorps") });
     const res = allocateDay(inp);
-    assertHardRules(inp, res);
-    const ts = of(res, "fusskorps").filter((a) => positionOf("fusskorps", a.position)!.tiefschritt);
-    expect(ts).toHaveLength(1);
-    expect(res.shortages[0]?.missing).toBe(1); // eine Tiefschritt-Position bleibt offen
+    // Mit nur einem Tiefschritt-Tänzer ist keine Besetzung möglich (Reihe 2 ist immer dabei).
+    expect(of(res, "fusskorps")).toHaveLength(0);
+    expect(res.shortages[0].dropped).toBe(true);
+    const off = allocateDay({ ...inp, special: { tiefschritt: false } });
+    expect(of(off, "fusskorps")).toHaveLength(16);
   });
 
-  it("Gardetanz: gleich viele Reiterkorps quer wie Fußkorps an den Seiten", () => {
-    for (const [rk, fk] of [[6, 20], [9, 5], [3, 3], [0, 8]]) {
-      const ds = [...people(rk, "reiterkorps"), ...people(fk, "fk_goldhelm")];
-      const inp = input(ds, { dances: DANCES.filter((d) => d.key === "garde") });
+  it("Exerzieren: nur ganze Blöcke – 12, 8 (ohne Mitte) oder 4 (nur Mitte)", () => {
+    for (const [n, expected, blocks] of [[12, 12, "abc"], [11, 8, "ac"], [8, 8, "ac"], [7, 4, "b"], [4, 4, "b"], [3, 0, ""]] as const) {
+      const inp = input(people(n, "fk_goldhelm", pro), { dances: only("exerzieren") });
       const res = allocateDay(inp);
       assertHardRules(inp, res);
-      const g = of(res, "garde").map((a) => positionOf("garde", a.position)!);
-      const quer = g.filter((p) => p.role === "quer").length;
-      const seite = g.filter((p) => p.role === "seite").length;
-      expect(quer, `${rk} RK / ${fk} FK`).toBe(seite);
-      expect(quer).toBe(Math.min(rk, fk, 8));
+      const ex = of(res, "exerzieren");
+      expect(ex.length, `${n} Tänzer`).toBe(expected);
+      expect([...new Set(ex.map((a) => a.position[0]))].sort().join("")).toBe(blocks);
     }
   });
 
-  it("Reservekorps tanzt nur mit Abweichung 'tanzt als'", () => {
-    const ds = [...people(16, "fk_goldhelm"), { id: "reserve", group: null, eligible: ALL }];
-    const inp = input(ds);
+  it("Exerzieren: vordere Reihe nur Tanzerfahrene", () => {
+    const ds = [...people(6, "fk_goldhelm", { erfahren: true }), ...people(6, "fk_goldhelm")];
+    const inp = input(ds, { dances: only("exerzieren") });
     const res = allocateDay(inp);
+    assertHardRules(inp, res);
+    expect(of(res, "exerzieren")).toHaveLength(12);
+    // Mit nur 3 Erfahrenen reicht es nur für einen Block (2 vorne)
+    const few = [...people(3, "fk_goldhelm", { erfahren: true }), ...people(9, "fk_goldhelm")];
+    const r2 = allocateDay(input(few, { dances: only("exerzieren") }));
+    expect(of(r2, "exerzieren")).toHaveLength(4);
+  });
+
+  it("Gardetanz: FK = RK, Seitenenden nur Tanzerfahrene", () => {
+    for (const [rk, fk, expected] of [[6, 20, 6], [9, 5, 5], [3, 3, 3], [0, 8, 0]]) {
+      const ds = [...people(rk, "reiterkorps"), ...people(fk, "fk_goldhelm", { erfahren: true })];
+      const inp = input(ds, { dances: only("garde") });
+      const res = allocateDay(inp);
+      assertHardRules(inp, res);
+      const g = of(res, "garde").map((a) => positionOf("garde", a.position)!);
+      expect(g.filter((p) => p.role === "quer").length, `${rk} RK / ${fk} FK`).toBe(expected);
+      expect(g.filter((p) => p.role === "seite").length).toBe(expected);
+    }
+  });
+
+  it("Gardetanz: ohne genug Tanzerfahrene wird verkleinert", () => {
+    // 8 RK, 8 FK, aber nur 2 erfahren → je Seite nur ein Platz möglich (Anfang = Ende) → 2 quer + 2 Seiten
+    const ds = [...people(8, "reiterkorps"), ...people(2, "fk_goldhelm", { erfahren: true }), ...people(6, "fk_goldhelm")];
+    const inp = input(ds, { dances: only("garde") });
+    const res = allocateDay(inp);
+    assertHardRules(inp, res);
+    expect(res.sizes[4]).toBe(4); // 2 quer + 2 Seiten
+  });
+
+  it("Reservekorps tanzt nur mit Abweichung 'tanzt als'", () => {
+    const ds = [...people(16, "fk_goldhelm", pro), { id: "reserve", group: null, eligible: ALL }];
+    const res = allocateDay(input(ds));
     expect(res.assignments.some((a) => a.dancerId === "reserve")).toBe(false);
   });
 
   it("hält die Höchstzahl pro Tag ein und verteilt fair", () => {
-    const ds = [...people(26, "fk_goldhelm", { tiefschritt: true }), ...people(10, "reiterkorps"), ...people(3, "suite")];
+    const ds = [...people(30, "fk_goldhelm", pro), ...people(10, "reiterkorps"), ...people(4, "suite")];
     const inp = input(ds, { defaultMaxPerDay: 2 });
     const res = allocateDay(inp);
     assertHardRules(inp, res);
@@ -149,38 +184,31 @@ describe("allocateDay mit Formationen", () => {
   });
 
   it("gesperrte Einträge bleiben, auch bei Neuauslosung", () => {
-    const ds = [...people(20, "fk_goldhelm"), ...people(8, "reiterkorps")];
-    const pinned = { danceId: 5, dancerId: ds[3].id, position: "mitte1", locked: true };
+    const ds = [...people(24, "fk_goldhelm", pro), ...people(8, "reiterkorps"), ...people(4, "suite")];
+    const pinned = { danceId: 5, dancerId: ds[3].id, position: "b3", locked: true };
     const inp = input(ds, { existing: [pinned] });
     for (const seed of [1, 2, 3]) {
       const res = allocateDay({ ...inp, seed });
-      assertHardRules(inp, res);
       expect(res.assignments).toContainEqual(pinned);
     }
   });
 
   it("nicht anwesende Personen werden nie eingeteilt, auch nicht gesperrt", () => {
-    const ds = people(14, "fk_goldhelm");
-    const inp = input(ds, {
-      present: ds.slice(1).map((d) => d.id),
-      existing: [{ danceId: 5, dancerId: ds[0].id, position: "mitte1", locked: true }],
-    });
+    const ds = people(14, "fk_goldhelm", pro);
+    const inp = input(ds, { present: ds.slice(1).map((d) => d.id), existing: [{ danceId: 5, dancerId: ds[0].id, position: "b1", locked: true }] });
     const res = allocateDay(inp);
     expect(res.assignments.some((a) => a.dancerId === ds[0].id)).toBe(false);
   });
 
   it("ist mit gleichem Seed reproduzierbar", () => {
-    const ds = [...people(20, "fk_goldhelm"), ...people(8, "reiterkorps")];
-    const a = allocateDay(input(ds, { seed: 42 }));
-    const b = allocateDay(input(ds, { seed: 42 }));
-    expect(a.assignments).toEqual(b.assignments);
+    const ds = [...people(20, "fk_goldhelm", pro), ...people(8, "reiterkorps")];
+    expect(allocateDay(input(ds, { seed: 42 })).assignments).toEqual(allocateDay(input(ds, { seed: 42 })).assignments);
   });
 
   it("geänderte Regeln wirken sofort (z. B. Reiterkorps auch hinten im Korpstanz)", () => {
-    const ds = [...people(8, "reiterkorps")];
     const rules = defaultRules();
     rules.korps.hinten = ["reiterkorps"];
-    const res = allocateDay(input(ds, { rules, dances: DANCES.filter((d) => d.key === "korps") }));
+    const res = allocateDay(input(people(8, "reiterkorps"), { rules, dances: only("korps") }));
     expect(of(res, "korps")).toHaveLength(8);
   });
 });

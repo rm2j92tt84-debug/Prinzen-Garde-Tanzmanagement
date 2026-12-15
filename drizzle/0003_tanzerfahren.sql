@@ -1,0 +1,1 @@
+ALTER TABLE "dancers" ADD COLUMN "erfahren" boolean DEFAULT false NOT NULL;

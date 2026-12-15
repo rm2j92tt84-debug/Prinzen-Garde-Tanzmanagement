@@ -10,6 +10,7 @@ type Dancer = {
   korps: string | null;
   dancesAs: string | null;
   tiefschritt: boolean;
+  erfahren: boolean;
   restrictions: string | null;
   maxDancesPerParade: number | null;
   active: boolean;
@@ -92,6 +93,13 @@ export function DancerForm({
         <span>
           <span className="font-medium">Kann Tiefschritte</span>
           <span className="block text-xs text-muted">Nur wer Tiefschritte kann, wird auf die Tiefschritt-Positionen im Fußkorpstanz (2. Reihe außen) eingeteilt.</span>
+        </span>
+      </label>
+      <label className="flex items-start gap-2 rounded-md border border-beige-200 px-3 py-2 text-sm has-[:checked]:border-gold-400 has-[:checked]:bg-beige-100">
+        <input type="checkbox" name="erfahren" defaultChecked={dancer?.erfahren} className="mt-0.5 accent-garde-700" />
+        <span>
+          <span className="font-medium">Tanzerfahren</span>
+          <span className="block text-xs text-muted">Darf führen: Exerzieren vordere Reihe und Gardetanz jeweils vorne und hinten an den Seiten (Fußkorps).</span>
         </span>
       </label>
       <fieldset>

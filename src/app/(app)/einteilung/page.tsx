@@ -10,7 +10,8 @@ import { PushHint } from "@/components/push";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Card, EmptyState, LinkButton, inputClass, cn } from "@/components/ui";
 import { Stage, groupDot, type StageSeat } from "@/components/stage";
-import { FORMATIONS, GROUPS, KORPS, effectiveGroup, positionOf, type Group } from "@/lib/formations";
+import { FORMATIONS, GROUPS, KORPS, activeVariant, effectiveGroup, positionOf, type Group } from "@/lib/formations";
+import { needsErfahren } from "@/lib/allocation/engine";
 import { getSettings } from "@/lib/settings";
 import { clearPosition, setPosition } from "../actions";
 
@@ -71,13 +72,18 @@ export default async function AssignmentPage({
     return d ? effectiveGroup(d.korps, d.dancesAs) : null;
   };
 
+  const filledKeys = new Set((all ?? []).filter((m) => m.position).map((m) => m.position!));
+  const variant = formation ? activeVariant(formation, filledKeys) : undefined;
+  const { special, positionRules } = await getSettings();
   const seats: StageSeat[] = formation
     ? formation.positions.map((p) => {
         const m = all?.find((x) => x.position === p.key);
         const d = m && person.get(m.dancerId);
+        const lead = needsErfahren(dance.key, variant, p.key, special);
+        const ts = special.tiefschritt && !!p.tiefschritt;
         return m
-          ? { key: p.key, dancerId: m.dancerId, name: d ? short(d) : "—", group: groupOf(m.dancerId), manual: m.manual }
-          : { key: p.key, missing: p.prio === 0, inactive: p.prio !== 0 };
+          ? { key: p.key, dancerId: m.dancerId, name: d ? short(d) : "—", group: groupOf(m.dancerId), manual: m.manual, lead, tiefschritt: ts }
+          : { key: p.key, missing: !!variant?.positions.includes(p.key), inactive: !variant?.positions.includes(p.key), lead, tiefschritt: ts };
       })
     : [];
   const missing = seats.filter((s) => s.missing).length;
@@ -88,10 +94,10 @@ export default async function AssignmentPage({
   const selected = isAdmin ? positionOf(dance.key, sp.pos) : undefined;
   let editor: React.ReactNode = null;
   if (selected && all) {
-    const { positionRules } = await getSettings();
     const allowed = positionRules[dance.key]?.[selected.role] ?? [];
     const elig = ids.length ? await db.select().from(schema.dancerDances).where(inArray(schema.dancerDances.dancerId, ids)) : [];
     const current = all.find((m) => m.position === selected.key);
+    const needLead = needsErfahren(dance.key, activeVariant(formation, new Set([...filledKeys, selected.key])), selected.key, special);
     const load = (id: string) => parade.assignments.filter((a) => a.dancerId === id).length;
     const candidates = parade.present
       .filter((id) => {
@@ -101,7 +107,8 @@ export default async function AssignmentPage({
           d?.active &&
           id !== current?.dancerId &&
           g && allowed.includes(g) &&
-          (!selected.tiefschritt || d.tiefschritt) &&
+          (!special.tiefschritt || !selected.tiefschritt || d.tiefschritt) &&
+          (!needLead || d.erfahren) &&
           elig.some((e) => e.dancerId === id && e.danceId === dance.id)
         );
       })
@@ -112,7 +119,8 @@ export default async function AssignmentPage({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-beige-200 bg-beige-50 px-5 py-3">
           <div>
             <h2 className="font-display text-lg font-bold text-garde-800">
-              {selected.label} {selected.tiefschritt && <span className="text-sm font-normal">· Tiefschritte</span>}
+              {selected.label} {special.tiefschritt && selected.tiefschritt && <span className="text-sm font-normal">· Tiefschritte</span>}
+              {needLead && <span className="text-sm font-normal"> · Führung (Tanzerfahrene)</span>}
             </h2>
             <p className="text-xs text-muted">Erlaubt: {allowed.map((g) => GROUPS[g]).join(", ") || "niemand (siehe Regeln)"}</p>
           </div>
@@ -191,7 +199,7 @@ export default async function AssignmentPage({
                   <li key={d.id}>
                     <Link href={`/einteilung?tag=${day.id}&tanz=${d.key}`} className="hover:underline">
                       {d.name}
-                      {pos && <span className="text-muted"> · {pos.label}{pos.tiefschritt ? " (Tiefschritte)" : ""}</span>}
+                      {pos && <span className="text-muted"> · {pos.label}{pos.tiefschritt && special.tiefschritt ? " (Tiefschritte)" : ""}</span>}
                     </Link>
                   </li>
                 );
@@ -213,6 +221,11 @@ export default async function AssignmentPage({
         ) : (
           <div className="space-y-3 p-3 sm:p-5">
             {formation && <Stage formation={formation} seats={seats} me={user.dancerId} linkFor={isAdmin ? (k) => `${self}&pos=${k}#bearbeiten` : undefined} selected={selected?.key} />}
+            {formation && !variant && legacy.length === 0 && (
+              <p className="rounded-lg bg-garde-50 px-3 py-2 text-sm text-garde-800">
+                Dieser Tanz ist an diesem Tag nicht besetzt – es sind nicht genug passende Tänzer für eine erlaubte Besetzung da.
+              </p>
+            )}
             {legacy.length > 0 && (
               <p className="text-sm">Ohne Position eingeteilt: {legacy.map((m) => (person.get(m.dancerId) ? short(person.get(m.dancerId)!) : "—")).join(", ")}</p>
             )}
@@ -223,6 +236,7 @@ export default async function AssignmentPage({
                 </span>
               ))}
               <span>⤓ Tiefschritte</span>
+              <span>★ Führung (Tanzerfahrene)</span>
               {isAdmin && <span>✎ manuell gesetzt</span>}
             </div>
           </div>

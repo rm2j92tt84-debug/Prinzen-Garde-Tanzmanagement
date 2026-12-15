@@ -8,6 +8,8 @@ const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-playfa
 export const metadata: Metadata = {
   title: "Prinzen-Garde Köln – Tanzmanagement",
   description: "Tanzeinteilung für die Aufzugstage",
+  applicationName: "PG Tanz",
+  appleWebApp: { capable: true, title: "PG Tanz", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = { themeColor: "#96141a" };

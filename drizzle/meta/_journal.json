@@ -22,6 +22,13 @@
       "when": 1797322831293,
       "tag": "0002_formationen",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797333156484,
+      "tag": "0003_tanzerfahren",
+      "breakpoints": true
     }
   ]
 }

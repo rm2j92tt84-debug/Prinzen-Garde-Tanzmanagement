@@ -76,14 +76,28 @@ function usePush() {
   return { state, busy, enable, disable };
 }
 
-const IOS_TEXT = "Auf dem iPhone: In Safari unten auf „Teilen“ tippen → „Zum Home-Bildschirm“. Danach die App vom Home-Bildschirm öffnen und Benachrichtigungen aktivieren.";
+/** Schritt-für-Schritt-Anleitung: Push gibt es auf dem iPhone nur in der installierten App (ab iOS 16.4). */
+function IosGuide() {
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="font-medium">Auf dem iPhone funktionieren Benachrichtigungen nicht direkt in Safari – nur in der App auf dem Home-Bildschirm:</p>
+      <ol className="list-decimal space-y-1 pl-5">
+        <li>In Safari unten auf <b>Teilen</b> tippen (Quadrat mit Pfeil nach oben).</li>
+        <li><b>„Zum Home-Bildschirm“</b> wählen und <b>Hinzufügen</b> tippen.</li>
+        <li>Safari schließen und die App über das neue <b>PG-Symbol</b> auf dem Home-Bildschirm öffnen.</li>
+        <li>Anmelden, unter <b>Einstellungen → Meine Daten</b> auf <b>„Benachrichtigungen aktivieren“</b> tippen und <b>Erlauben</b> wählen.</li>
+      </ol>
+      <p className="text-xs text-muted">Voraussetzung: iOS 16.4 oder neuer. Benachrichtigungen kommen dann auch, wenn die App geschlossen ist.</p>
+    </div>
+  );
+}
 
 /** Einstellung in „Meine Daten“. */
 export function PushToggle() {
   const { state, busy, enable, disable } = usePush();
   const [test, setTest] = useState<string | null>(null);
   if (state === "loading") return <p className="text-sm text-muted">Prüfe …</p>;
-  if (state === "ios-install") return <p className="text-sm">{IOS_TEXT}</p>;
+  if (state === "ios-install") return <IosGuide />;
   if (state === "unsupported") return <p className="text-sm text-muted">Dieser Browser unterstützt keine Push-Benachrichtigungen.</p>;
   if (state === "denied")
     return <p className="text-sm text-garde-700">Benachrichtigungen sind in den Browser-Einstellungen blockiert. Bitte dort für diese Seite erlauben.</p>;
@@ -97,8 +111,9 @@ export function PushToggle() {
               size="sm"
               variant="secondary"
               onClick={async () => {
+                setTest("Sende …");
                 const r = await sendTestPush();
-                setTest(r.ok ? "Testnachricht gesendet." : "Testnachricht konnte nicht zugestellt werden.");
+                setTest(r.message);
               }}
             >
               Testnachricht senden
@@ -121,7 +136,7 @@ export function PushHint() {
   if (hidden || !["off", "ios-install"].includes(state)) return null;
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gold-300 bg-gold-300/20 px-4 py-3 text-sm">
-      <span>{state === "ios-install" ? IOS_TEXT : "Aktiviere Benachrichtigungen, um neue Einteilungen sofort zu erhalten."}</span>
+      {state === "ios-install" ? <IosGuide /> : <span>Aktiviere Benachrichtigungen, um neue Einteilungen sofort zu erhalten.</span>}
       <span className="flex gap-2">
         {state === "off" && <Button size="sm" onClick={enable} disabled={busy}>Aktivieren</Button>}
         <Button size="sm" variant="ghost" onClick={() => setHidden(true)}>Später</Button>

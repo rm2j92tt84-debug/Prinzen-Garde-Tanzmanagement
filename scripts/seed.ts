@@ -53,11 +53,12 @@ async function main() {
 
   const dancers = [];
   const rules = defaultRules();
+  let n2 = 0;
   await db.insert(schema.appSettings).values({ key: "maxDancesPerParade", value: 3 });
   for (const [first, last, korps, tiefschritt, dancesAs] of DANCERS) {
     const [d] = await db
       .insert(schema.dancers)
-      .values({ firstName: first, lastName: last, korps, dancesAs, tiefschritt, isDemo: true })
+      .values({ firstName: first, lastName: last, korps, dancesAs, tiefschritt, erfahren: n2++ % 2 === 0, isDemo: true })
       .returning();
     const el = dancesForGroup(effectiveGroup(korps, dancesAs), rules);
     if (el.length) await db.insert(schema.dancerDances).values(el.map((k) => ({ dancerId: d.id, danceId: danceId(k) })));

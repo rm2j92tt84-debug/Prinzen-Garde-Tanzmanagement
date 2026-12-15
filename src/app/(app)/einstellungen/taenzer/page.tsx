@@ -11,11 +11,12 @@ const abbr: Record<string, string> = { korps: "Korps", garde: "Garde", fusskorps
 
 export default async function DancersPage({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string }> }) {
   await requireAdmin();
-  const [dancers, elig, users, dances] = await Promise.all([
+  const [dancers, elig, users, dances, subs] = await Promise.all([
     db.select().from(schema.dancers).orderBy(asc(schema.dancers.lastName), asc(schema.dancers.firstName)),
     db.select().from(schema.dancerDances),
-    db.select({ dancerId: schema.users.dancerId, active: schema.users.passwordHash }).from(schema.users),
+    db.select({ id: schema.users.id, dancerId: schema.users.dancerId, active: schema.users.passwordHash }).from(schema.users),
     getDances(),
+    db.select({ userId: schema.pushSubscriptions.userId }).from(schema.pushSubscriptions),
   ]);
   return (
     <>
@@ -52,6 +53,7 @@ export default async function DancersPage({ searchParams }: { searchParams: Prom
                       {d.korps && d.korps in KORPS ? KORPS[d.korps as keyof typeof KORPS] : <span className="text-garde-700">fehlt</span>}
                       {d.dancesAs && <div className="text-xs">tanzt als {d.dancesAs === "none" ? "–" : GROUPS[d.dancesAs as keyof typeof GROUPS]}</div>}
                       {d.tiefschritt && <div className="text-xs">⤓ Tiefschritte</div>}
+                      {d.erfahren && <div className="text-xs">★ Tanzerfahren</div>}
                     </td>
                     <td className="px-4 py-2">
                       <div className="flex flex-wrap gap-1">
@@ -61,7 +63,10 @@ export default async function DancersPage({ searchParams }: { searchParams: Prom
                         {mine.length === 0 && <span className="text-xs text-garde-700">keine</span>}
                       </div>
                     </td>
-                    <td className="px-4 py-2">{account ? account.active ? <Badge tone="green">aktiv</Badge> : <Badge tone="amber">eingeladen</Badge> : <Badge>kein Konto</Badge>}</td>
+                    <td className="px-4 py-2">
+                      {account ? account.active ? <Badge tone="green">aktiv</Badge> : <Badge tone="amber">eingeladen</Badge> : <Badge>kein Konto</Badge>}
+                      {account && subs.some((x) => x.userId === account.id) && <span className="ml-1" title="Push-Benachrichtigungen aktiv">🔔</span>}
+                    </td>
                   </tr>
                 );
               })}

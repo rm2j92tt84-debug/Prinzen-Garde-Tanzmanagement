@@ -73,6 +73,8 @@ export const dancers = pgTable("dancers", {
   dancesAs: text("dances_as"),
   /** Kann Tiefschritte (Pflicht für bestimmte Positionen im Fußkorpstanz). */
   tiefschritt: boolean("tiefschritt").notNull().default(false),
+  /** Tanzerfahren: darf Führungspositionen tanzen (Exerzieren vordere Reihe, Gardetanz Seitenenden). */
+  erfahren: boolean("erfahren").notNull().default(false),
   /** Besondere Einschränkungen (Freitext, z. B. "nur vormittags"). */
   restrictions: text("restrictions"),
   /** Abweichende Höchstzahl Tänze pro Aufzug (null = Standard aus Einstellungen). */

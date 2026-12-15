@@ -1,5 +1,6 @@
 import { db, schema } from "@/db";
 import { mergeRules, type PositionRules } from "@/lib/formations";
+import { DEFAULT_SPECIAL, type Special } from "@/lib/allocation/engine";
 
 export type MailSettings = {
   /** API-Schlüssel von Brevo (E-Mail-Versanddienst). Wird nie im Klartext angezeigt. */
@@ -14,6 +15,8 @@ export type Settings = {
   /** Welche Tanzgruppen welche Positionen tanzen dürfen. */
   positionRules: PositionRules;
   mail: MailSettings;
+  /** Sonderregeln (Tiefschritte, Tanzerfahren), einzeln abschaltbar. */
+  special: Special;
 };
 
 export async function getSettings(): Promise<Settings> {
@@ -23,6 +26,7 @@ export async function getSettings(): Promise<Settings> {
     maxDancesPerParade: typeof s.maxDancesPerParade === "number" ? s.maxDancesPerParade : 2,
     positionRules: mergeRules(s.positionRules),
     mail: (s.mail as MailSettings) ?? {},
+    special: { ...DEFAULT_SPECIAL, ...((s.special as Partial<Special>) ?? {}) },
   };
 }
 

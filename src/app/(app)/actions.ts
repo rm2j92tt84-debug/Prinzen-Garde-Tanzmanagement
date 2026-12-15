@@ -9,7 +9,8 @@ import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, sha2
 import { audit } from "@/lib/audit";
 import { ensureDayParade, getDances, loadDay, markChanged, publishDay, runAllocation } from "@/lib/days";
 import { getSettings, setSetting } from "@/lib/settings";
-import { GROUPS, GROUP_KEYS, KORPS, FORMATIONS, effectiveGroup, positionOf, type Group, type PositionRules } from "@/lib/formations";
+import { GROUPS, GROUP_KEYS, KORPS, FORMATIONS, activeVariant, effectiveGroup, positionOf, type Group, type PositionRules } from "@/lib/formations";
+import { needsErfahren } from "@/lib/allocation/engine";
 import { inviteText, sendMail } from "@/lib/mail";
 import { matchNames, splitNames, type NameMatch } from "@/lib/names";
 
@@ -55,7 +56,14 @@ async function checkPosition(dayId: string, danceId: number, positionKey: string
   const { positionRules } = await getSettings();
   if (!group || !(positionRules[dance.key]?.[pos.role] ?? []).includes(group))
     return { error: `${pos.label} darf laut Regeln nicht von ${group ? GROUPS[group] : "dieser Person"} getanzt werden.` } as const;
-  if (pos.tiefschritt && !d.tiefschritt) return { error: "Diese Position erfordert Tiefschritte." } as const;
+  const { special } = await getSettings();
+  if (special.tiefschritt && pos.tiefschritt && !d.tiefschritt) return { error: "Diese Position erfordert Tiefschritte." } as const;
+  // Führungsposition? Hängt von der Besetzung ab, die nach der Änderung vorliegt.
+  const filled = new Set(parade.assignments.filter((a) => a.danceId === danceId && a.position && a.dancerId !== dancerId).map((a) => a.position!));
+  filled.add(positionKey);
+  const v = activeVariant(FORMATIONS[dance.key], filled);
+  if (needsErfahren(dance.key, v, positionKey, special) && !d.erfahren)
+    return { error: `${pos.label} ist eine Führungsposition – nur für Tanzerfahrene.` } as const;
   return { parade, pos } as const;
 }
 
@@ -141,17 +149,15 @@ export async function confirmAttendanceAndAssign(dayId: string, f: FormData) {
   const pub = await publishDay(dayId, user.id, true);
 
   const dances = await getDances();
-  const missing = new Map<string, number>();
-  for (const s of run.shortages) {
-    const n = dances.find((d) => d.id === s.danceId)!.name;
-    missing.set(n, (missing.get(n) ?? 0) + s.missing);
-  }
+  const missing = new Map<string, string>();
+  for (const s of run.shortages)
+    missing.set(dances.find((d) => d.id === s.danceId)!.name, s.positions.slice(0, 4).join(", ") + (s.positions.length > 4 ? " …" : ""));
   let msg = `Einteilung erstellt und veröffentlicht. ${pub.ok ? pub.notified : 0} Tänzer benachrichtigt`;
   if (pub.ok && pub.pushed < pub.notified)
     msg += pub.pushed ? ` (${pub.pushed} per Push, ${pub.notified - pub.pushed} haben Push noch nicht aktiviert).` : " (Push hat noch niemand aktiviert).";
   else msg += ".";
   if (missing.size)
-    msg += ` Achtung, zu wenige berechtigte Tänzer: ${[...missing].map(([n, m]) => `${n} (${m} fehlt)`).join(", ")}.`;
+    msg += ` Achtung, fällt mangels passender Tänzer aus: ${[...missing].map(([n, m]) => `${n} (nicht besetzbar: ${m})`).join("; ")}.`;
   back(`/einteilung?tag=${dayId}`, msg, missing.size ? "warn" : "success");
 }
 
@@ -219,6 +225,7 @@ function dancerValues(f: FormData) {
     korps: korps in KORPS ? korps : null,
     dancesAs: dancesAs === "none" || dancesAs in GROUPS ? dancesAs : null,
     tiefschritt: f.get("tiefschritt") !== null,
+    erfahren: f.get("erfahren") !== null,
     restrictions: str(f, "restrictions") || null,
     maxDancesPerParade: max ? Math.max(1, Number(max)) : null,
     active: f.get("active") !== null,
@@ -302,6 +309,11 @@ export async function saveSettings(f: FormData) {
       rules[fm.danceKey][r.key] = GROUP_KEYS.filter((g) => f.get(`rule|${fm.danceKey}|${r.key}|${g}`) !== null) as Group[];
   }
   await setSetting("positionRules", rules);
+  await setSetting("special", {
+    tiefschritt: f.get("special_tiefschritt") !== null,
+    erfahrenExerzieren: f.get("special_erfahrenExerzieren") !== null,
+    erfahrenGarde: f.get("special_erfahrenGarde") !== null,
+  });
   await db.delete(schema.danceConflicts);
   const pairs = f.getAll("conflict").map(String);
   if (pairs.length)
@@ -345,6 +357,19 @@ export async function saveMyTiefschritt(f: FormData) {
   back("/einstellungen/profil", value ? "Gespeichert: Du kannst Tiefschritte." : "Gespeichert: Keine Tiefschritte.");
 }
 
+/** Admin verknüpft das eigene Konto mit einem Tänzer (damit auch Admins ihre Einteilung + Push bekommen). */
+export async function linkMyDancer(f: FormData) {
+  const u = await requireAdmin();
+  const dancerId = str(f, "dancerId");
+  if (dancerId) {
+    const [other] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.dancerId, dancerId));
+    if (other && other.id !== u.id) back("/einstellungen/profil", "Diese Person hat bereits ein eigenes Konto.", "error");
+  }
+  await db.update(schema.users).set({ dancerId: dancerId || null }).where(eq(schema.users.id, u.id));
+  await audit(u.id, "konto_verknuepft", "user", u.id, { dancerId: dancerId || null });
+  back("/einstellungen/profil", dancerId ? "Dein Konto ist jetzt mit deinem Tänzer verknüpft." : "Verknüpfung entfernt.");
+}
+
 /* ================================================================== */
 /* Für alle: Passwort & Push                                           */
 /* ================================================================== */
@@ -384,20 +409,29 @@ export async function removePushSubscription(endpoint: string) {
 export async function sendTestPush() {
   const u = await requireUser();
   const webpush = await import("web-push");
-  if (!process.env.VAPID_PRIVATE_KEY) return { ok: false, reason: "Push ist auf dem Server nicht eingerichtet." };
-  webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "mailto:admin@example.org", process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!, process.env.VAPID_PRIVATE_KEY);
+  if (!process.env.VAPID_PRIVATE_KEY || !process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY)
+    return { ok: false, message: "Push ist auf dem Server nicht eingerichtet." };
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "mailto:admin@example.org", process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
   const subs = await db.select().from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, u.id));
+  if (!subs.length) return { ok: false, message: "Für dein Konto ist kein Gerät registriert. Bitte Benachrichtigungen deaktivieren und erneut aktivieren." };
   let sent = 0;
+  const errors: string[] = [];
   for (const s of subs) {
     try {
       await webpush.sendNotification(
         { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
         JSON.stringify({ title: "Testnachricht", body: "Push-Benachrichtigungen funktionieren auf diesem Gerät.", url: "/einteilung" }),
+        { TTL: 60 * 10, urgency: "high" },
       );
       sent++;
-    } catch {
-      /* Gerät nicht erreichbar */
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, s.id));
+      errors.push(code === 404 || code === 410 ? "abgelaufenes Gerät entfernt" : `Fehler ${code ?? "Netzwerk"}`);
+      console.error("Test-Push fehlgeschlagen", code, (e as Error).message);
     }
   }
-  return { ok: sent > 0, sent };
+  const tail = u.dancerId ? "" : " Hinweis: Dein Konto ist keinem Tänzer zugeordnet – Einteilungen bekommst du erst nach der Verknüpfung unter „Meine Daten“.";
+  if (sent) return { ok: true, message: `Testnachricht an ${sent} Gerät${sent > 1 ? "e" : ""} gesendet.${errors.length ? ` (${errors.join(", ")})` : ""}${tail}` };
+  return { ok: false, message: `Zustellung fehlgeschlagen (${errors.join(", ")}). Bitte Benachrichtigungen deaktivieren und erneut aktivieren.` };
 }

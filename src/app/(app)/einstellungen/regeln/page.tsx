@@ -80,6 +80,26 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               </div>
             </fieldset>
             <fieldset>
+              <legend className="mb-2 text-sm font-medium">Sonderregeln</legend>
+              <div className="space-y-2 text-sm">
+                {(
+                  [
+                    ["tiefschritt", "Tiefschritte", "Fußkorpstanz 2. Reihe außen nur mit Tänzern, die Tiefschritte können"],
+                    ["erfahrenExerzieren", "Tanzerfahren · Exerzieren", "Vordere Reihe jedes Blocks nur mit Tanzerfahrenen"],
+                    ["erfahrenGarde", "Tanzerfahren · Gardetanz", "Fußkorps an den Seiten jeweils vorne und hinten nur mit Tanzerfahrenen"],
+                  ] as const
+                ).map(([k, title, hint]) => (
+                  <label key={k} className="flex items-start gap-2">
+                    <input type="checkbox" name={`special_${k}`} defaultChecked={settings.special[k]} className="mt-0.5 accent-garde-700" />
+                    <span>
+                      <span className="font-medium">{title}</span>
+                      <span className="block text-xs text-muted">{hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset>
               <legend className="mb-2 text-sm font-medium">Nicht kombinierbar am selben Aufzugstag</legend>
               <div className="grid gap-1 sm:grid-cols-2">
                 {pairs.map(([a, b]) => (

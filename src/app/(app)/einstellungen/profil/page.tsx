@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { getDances } from "@/lib/days";
@@ -6,7 +6,7 @@ import { Flash } from "@/components/flash";
 import { ConfirmButton } from "@/components/confirm-button";
 import { PushToggle } from "@/components/push";
 import { Badge, Card, CardHeader, Field, inputClass, PageHeader } from "@/components/ui";
-import { changePassword, saveMyTiefschritt } from "@/app/(app)/actions";
+import { changePassword, linkMyDancer, saveMyTiefschritt } from "@/app/(app)/actions";
 import { GROUPS, KORPS, effectiveGroup } from "@/lib/formations";
 
 export default async function Profile({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string }> }) {
@@ -14,6 +14,10 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
   const [me] = u.dancerId ? await db.select().from(schema.dancers).where(eq(schema.dancers.id, u.dancerId)) : [];
   const elig = u.dancerId ? await db.select().from(schema.dancerDances).where(eq(schema.dancerDances.dancerId, u.dancerId)) : [];
   const dances = await getDances();
+  const allDancers =
+    u.role === "admin"
+      ? await db.select({ id: schema.dancers.id, firstName: schema.dancers.firstName, lastName: schema.dancers.lastName }).from(schema.dancers).orderBy(asc(schema.dancers.lastName), asc(schema.dancers.firstName))
+      : [];
   return (
     <>
       <PageHeader back={{ href: "/einstellungen", label: "Einstellungen" }} title="Meine Daten" />
@@ -38,6 +42,7 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
                 {me.dancesAs && (
                   <p className="mt-2 text-xs">Tanzt als: {effectiveGroup(me.korps, me.dancesAs) ? GROUPS[effectiveGroup(me.korps, me.dancesAs)!] : "tanzt nicht"}</p>
                 )}
+                {me.erfahren && <p className="mt-2 text-xs">★ Tanzerfahren – du kannst Führungspositionen tanzen.</p>}
                 <p className="mt-2 text-xs text-muted">Änderungen nimmt ein Admin vor.</p>
                 <form action={saveMyTiefschritt} className="mt-4 space-y-2 rounded-lg border border-beige-200 p-3">
                   <label className="flex items-start gap-2">
@@ -51,7 +56,21 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
                 </form>
               </div>
             ) : (
-              <p className="text-muted">Dieses Konto ist keinem Tänzer zugeordnet.</p>
+              <p className="text-muted">Dieses Konto ist keinem Tänzer zugeordnet – du bekommst daher keine eigene Einteilung und keine Push-Nachrichten zu Einteilungen.</p>
+            )}
+            {u.role === "admin" && (
+              <form action={linkMyDancer} className="space-y-2 rounded-lg border border-beige-200 p-3">
+                <Field label="Ich tanze selbst als …">
+                  <select name="dancerId" defaultValue={u.dancerId ?? ""} className={inputClass}>
+                    <option value="">– tanze nicht selbst –</option>
+                    {allDancers.map((d) => (
+                      <option key={d.id} value={d.id}>{d.lastName}, {d.firstName}</option>
+                    ))}
+                  </select>
+                </Field>
+                <p className="text-xs text-muted">Verknüpft dein Admin-Konto mit deinem Eintrag in der Tänzerliste. Dann erhältst du deine Einteilung und Push-Nachrichten wie alle Tänzer.</p>
+                <ConfirmButton variant="secondary" size="sm">Speichern</ConfirmButton>
+              </form>
             )}
             <div>
               <div className="text-muted">E-Mail</div>
