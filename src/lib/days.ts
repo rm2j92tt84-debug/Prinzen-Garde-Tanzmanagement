@@ -15,6 +15,42 @@ export async function getDances() {
  * In der App gibt es nur Aufzugstage. Intern hängt die Einteilung an genau einem
  * (unsichtbaren) Aufzug je Tag, dessen ID die ID des Tages ist.
  */
+/** Session zu einem Datum (Nov. bis Okt.); fehlt sie, wird sie angelegt. */
+export async function seasonFor(date: string) {
+  const s = (await db.find("seasons", {})).find((x) => x.startsOn <= date && x.endsOn >= date);
+  if (s) return s;
+  const d = new Date(`${date}T12:00:00`);
+  const y = d.getMonth() >= 10 ? d.getFullYear() : d.getFullYear() - 1;
+  return db.insert("seasons", { name: `Session ${y}/${String(y + 1).slice(2)}`, startsOn: `${y}-11-01`, endsOn: `${y + 1}-10-31`, isActive: false });
+}
+
+/** Alle gültigen Daten im Format TT.MM.JJJJ aus einem Text, sortiert und ohne Doppelte (als JJJJ-MM-TT). */
+export function datesFromText(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/\b(\d{1,2})\.(\d{1,2})\.(20\d{2})\b/g)) {
+    const [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    if (dt.getUTCDate() === d && dt.getUTCMonth() === mo - 1) out.add(dt.toISOString().slice(0, 10));
+  }
+  return [...out].sort();
+}
+
+/** Aufzugstage anlegen; Daten, für die es schon einen Tag gibt, werden übersprungen. */
+export async function createDays(dates: string[], userId: string | null) {
+  const existing = new Set((await db.find("paradeDays", {})).map((d) => d.date));
+  let created = 0;
+  for (const date of dates) {
+    if (existing.has(date)) continue;
+    const season = await seasonFor(date);
+    const day = await db.insert("paradeDays", { seasonId: season.id, date, title: null, status: "draft", attendanceConfirmedAt: null, publishedAt: null, isDemo: false });
+    await ensureDayParade(day.id);
+    existing.add(date);
+    created++;
+  }
+  if (created) await audit(userId, "angelegt", "parade_day", null, { anzahl: created, von: dates[0], bis: dates.at(-1) });
+  return { created, skipped: dates.length - created };
+}
+
 export async function ensureDayParade(dayId: string): Promise<Parade> {
   const existing = await db.get("parades", dayId);
   if (existing) return existing;

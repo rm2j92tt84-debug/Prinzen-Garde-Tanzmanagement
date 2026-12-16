@@ -211,4 +211,35 @@ describe("allocateDay mit Formationen", () => {
     const res = allocateDay(input(people(8, "reiterkorps"), { rules, dances: only("korps") }));
     expect(of(res, "korps")).toHaveLength(8);
   });
+
+  describe("Korpstanz: bevorzugte Seiten vorne", () => {
+    const groupAt = (res: AllocResult, ds: AllocDancer[], pos: string) => ds.find((d) => d.id === of(res, "korps").find((a) => a.position === pos)?.dancerId)?.group;
+
+    it("RS vorne Reiterkorps, KS vorne Dreispitz/Suite – auch wenn alle viel tanzen", () => {
+      const ds = [...people(24, "fk_goldhelm", pro), ...people(8, "reiterkorps"), ...people(2, "fk_dreispitz"), ...people(2, "suite")];
+      for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+        const inp = input(ds, { seed });
+        const res = allocateDay(inp);
+        assertHardRules(inp, res);
+        expect([groupAt(res, ds, "v3"), groupAt(res, ds, "v4")]).toEqual(["reiterkorps", "reiterkorps"]);
+        for (const p of ["v1", "v2"]) expect(["fk_dreispitz", "suite"]).toContain(groupAt(res, ds, p));
+      }
+    });
+
+    it("zu wenige Reiter: Dreispitz/Suite gehen auch auf die Reiterseite", () => {
+      const ds = [...people(4, "fk_goldhelm", pro), ...people(1, "reiterkorps"), ...people(3, "fk_dreispitz")];
+      const res = allocateDay(input(ds, { dances: only("korps") }));
+      expect(of(res, "korps")).toHaveLength(8);
+      expect([groupAt(res, ds, "v3"), groupAt(res, ds, "v4")]).toContain("reiterkorps");
+      expect([groupAt(res, ds, "v1"), groupAt(res, ds, "v2")]).toEqual(["fk_dreispitz", "fk_dreispitz"]);
+    });
+
+    it("zu wenig Dreispitz/Suite: Reiter gehen auch auf die Kommandantenseite", () => {
+      const ds = [...people(4, "fk_goldhelm", pro), ...people(3, "reiterkorps"), ...people(1, "suite")];
+      const res = allocateDay(input(ds, { dances: only("korps") }));
+      expect(of(res, "korps")).toHaveLength(8);
+      expect([groupAt(res, ds, "v3"), groupAt(res, ds, "v4")]).toEqual(["reiterkorps", "reiterkorps"]);
+      expect([groupAt(res, ds, "v1"), groupAt(res, ds, "v2")].sort()).toEqual(["reiterkorps", "suite"]);
+    });
+  });
 });

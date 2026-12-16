@@ -16,6 +16,9 @@
  * Vorgehen: alle Tänze starten mit ihrer größten Besetzung. Bleibt etwas offen, wird der Tanz
  * mit den meisten offenen Plätzen eine Stufe verkleinert und neu verteilt – bis alles aufgeht.
  *
+ * Weiche Regel: Positionen mit bevorzugten Gruppen (Korpstanz: RS vorne Reiterkorps, KS vorne Dreispitz/Suite)
+ * werden möglichst damit besetzt; andere erlaubte Gruppen nur, wenn von der bevorzugten zu wenige da sind.
+ *
  * Fairness: gleichmäßige Verteilung am Tag, dann Session-Quote, dann Zufall.
  */
 import { FORMATIONS, type Formation, type Group, type PositionRules, type Position, type Variant } from "@/lib/formations";
@@ -87,6 +90,8 @@ export interface AllocResult {
 const W_DAY = 100;
 const W_SEASON = 20;
 const NOISE = 15;
+/** Aufschlag, wenn jemand nicht zur bevorzugten Gruppe einer Position gehört (≈ vier Tänze mehr am Tag). */
+const W_PREFER = 400;
 
 /** Kleiner, deterministischer Zufallsgenerator (Mulberry32). */
 export function rng(seed: number) {
@@ -264,6 +269,11 @@ function runOnce(input: AllocInput, seed: number, special: Special, level: Map<D
     return true;
   };
   const feasible = (id: DancerId, s: Slot) => fits(id, s) && free(id, s.danceId);
+  /** 1 = gehört nicht zur bevorzugten Gruppe dieser Position. */
+  const offPref = (id: DancerId, pos: Position) => {
+    const g = dancers.get(id)?.group;
+    return pos.prefer?.length && !(g && pos.prefer.includes(g)) ? 1 : 0;
+  };
 
   /* ---------- 1. Gesperrte Einträge übernehmen ---------- */
   for (const a of input.existing ?? []) {
@@ -292,7 +302,7 @@ function runOnce(input: AllocInput, seed: number, special: Special, level: Map<D
     const stay = ps === s.pos.key ? -1000 : ps && variantOf(s.danceId)?.positions.includes(ps) ? 300 : ps ? -400 : 0;
     // Wer eine knappe Fähigkeit hat, wird für normale Plätze etwas geschont.
     const spare = (!s.erfahren && d.erfahren ? 8 : 0) + (!s.pos.tiefschritt && d.tiefschritt ? 8 : 0);
-    return stay + W_DAY * load(id) + (W_SEASON * seasonRate(id)) / maxSeasonRate + spare + NOISE * rand();
+    return stay + W_PREFER * offPref(id, s.pos) + W_DAY * load(id) + (W_SEASON * seasonRate(id)) / maxSeasonRate + spare + NOISE * rand();
   };
 
   const open: Slot[] = [];
@@ -353,6 +363,7 @@ function runOnce(input: AllocInput, seed: number, special: Special, level: Map<D
       let bestTo: DancerId | null = null;
       for (const to of present) {
         if (to === a.dancerId || !feasible(to, s)) continue;
+        if (offPref(to, s.pos) > offPref(a.dancerId, s.pos)) continue; // bevorzugte Gruppe nicht verdrängen
         if (load(to) + 1 < load(a.dancerId) && (!bestTo || load(to) < load(bestTo))) bestTo = to;
       }
       if (bestTo) {
@@ -363,6 +374,31 @@ function runOnce(input: AllocInput, seed: number, special: Special, level: Map<D
       }
     }
     if (!improved) break;
+  }
+
+  /* ---------- 5. Bevorzugte Seiten: innerhalb eines Tanzes Plätze tauschen ---------- */
+  // Z. B. Korpstanz: Dreispitz steht vorne auf der Reiterseite, ein Reiter auf der Kommandantenseite → tauschen.
+  for (let swapped = true, guard = 0; swapped && guard < 50; guard++) {
+    swapped = false;
+    const list = [...taken.values()].filter((a) => !a.locked);
+    for (const a of list) {
+      for (const b of list) {
+        if (a === b || a.danceId !== b.danceId) continue;
+        const sa = slotFor(a.danceId, a.position)!;
+        const sb = slotFor(b.danceId, b.position)!;
+        if (!sa.pos.prefer && !sb.pos.prefer) continue;
+        const now = offPref(a.dancerId, sa.pos) + offPref(b.dancerId, sb.pos);
+        const then = offPref(a.dancerId, sb.pos) + offPref(b.dancerId, sa.pos);
+        if (then >= now || !fits(a.dancerId, sb) || !fits(b.dancerId, sa)) continue;
+        remove(a);
+        remove(b);
+        add({ ...a, position: b.position });
+        add({ ...b, position: a.position });
+        swapped = true;
+        break;
+      }
+      if (swapped) break;
+    }
   }
 
   const dayLoad: Record<DancerId, number> = {};

@@ -114,8 +114,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <div className="space-y-6">
           <Card id="verein" className={legalComplete(settings.legal) ? "" : "border-amber-400"}>
             <CardHeader
-              title="Vereinsangaben (Impressum & Datenschutz)"
-              sub={legalComplete(settings.legal) ? "Vollständig" : "Bitte ausfüllen – erscheint im Impressum und in den Datenschutzhinweisen"}
+              title="Vereinsangaben für die Datenschutzhinweise"
+              sub={legalComplete(settings.legal) ? "Vollständig" : "Bitte ausfüllen – erscheint in den Datenschutzhinweisen"}
             />
             <form action={saveLegal} className="grid gap-3 p-5 text-sm sm:grid-cols-2">
               {LEGAL_FIELDS.map((f) => (
@@ -126,7 +126,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               <div className="flex items-end gap-3 sm:col-span-2">
                 <ConfirmButton variant="secondary" size="sm">Speichern</ConfirmButton>
                 <a href="/datenschutz" target="_blank" className="text-xs text-garde-700 underline">Datenschutzhinweise ansehen</a>
-                <a href="/impressum" target="_blank" className="text-xs text-garde-700 underline">Impressum ansehen</a>
               </div>
             </form>
           </Card>

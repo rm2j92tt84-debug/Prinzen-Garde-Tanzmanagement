@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { db, byName } from "@/db";
-import { requireUser } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { getDances } from "@/lib/days";
 import { Card, CardHeader, PageHeader, cn } from "@/components/ui";
 
 export default async function StatsPage({ searchParams }: { searchParams: Promise<{ session?: string }> }) {
-  const user = await requireUser();
+  const user = await requireStaff();
   const isAdmin = user.role === "admin";
   const sp = await searchParams;
   const seasons = (await db.find("seasons", {})).sort((a, b) => a.startsOn.localeCompare(b.startsOn));

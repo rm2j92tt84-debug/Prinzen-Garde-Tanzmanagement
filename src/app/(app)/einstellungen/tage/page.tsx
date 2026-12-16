@@ -5,7 +5,7 @@ import { formatDate } from "@/lib/days";
 import { Flash } from "@/components/flash";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Card, CardHeader, DayStatusBadge, DemoBadge, EmptyState, Field, inputClass, PageHeader } from "@/components/ui";
-import { createDay } from "@/app/(app)/actions";
+import { createDay, createDaysFromText } from "@/app/(app)/actions";
 
 export default async function DaysPage({ searchParams }: { searchParams: Promise<{ msg?: string; tone?: string }> }) {
   await requireAdmin();
@@ -39,7 +39,8 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
             </ul>
           )}
         </Card>
-        <Card className="h-fit lg:col-span-2">
+        <div className="space-y-6 lg:col-span-2">
+        <Card className="h-fit">
           <CardHeader title="Neuer Aufzugstag" />
           <form action={createDay} className="space-y-4 p-5">
             <Field label="Datum">
@@ -51,6 +52,16 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
             <ConfirmButton>Anlegen</ConfirmButton>
           </form>
         </Card>
+        <Card className="h-fit">
+          <CardHeader title="Aufzugsplan einfügen" sub="Mehrere Tage auf einmal anlegen" />
+          <form action={createDaysFromText} className="space-y-4 p-5">
+            <Field label="Text mit Daten" hint="Z. B. den Aufzugsplan aus dem PDF kopieren und einfügen. Jedes Datum (TT.MM.JJJJ) wird ein Aufzugstag – vorhandene Tage bleiben, wie sie sind.">
+              <textarea name="text" required rows={5} placeholder={"Do 07.01.2027 …\nFr 08.01.2027 …"} className={inputClass} />
+            </Field>
+            <ConfirmButton variant="secondary">Tage anlegen</ConfirmButton>
+          </form>
+        </Card>
+        </div>
       </div>
     </>
   );

@@ -44,7 +44,7 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
             <input type="checkbox" name="ok" required className="mt-1 h-4 w-4 accent-garde-700" />
             <span>
               Ich habe die Datenschutzhinweise gelesen und willige ein, dass die Prinzen-Garde Köln meine Daten wie beschrieben in dieser App verarbeitet. Ich
-              kann die Einwilligung jederzeit unter Einstellungen → Datenschutz widerrufen.
+              kann die Einwilligung jederzeit durch eine Nachricht an einen Admin widerrufen.
             </span>
           </label>
           <Button className="w-full" size="lg">Zustimmen und weiter</Button>

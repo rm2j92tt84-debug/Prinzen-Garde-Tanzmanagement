@@ -54,7 +54,7 @@ export function Stage({
       <div className="min-w-[820px] overflow-hidden rounded-xl border border-beige-300 bg-beige-50">
         <div className="bg-garde-700 py-1.5 text-center text-[11px] font-bold tracking-[0.2em] text-white uppercase">Vorne · Zuschauer</div>
         <div className="flex">
-          <SideLabel>Reiterseite</SideLabel>
+          <SideLabel>Reiterseite · RS</SideLabel>
           <div
             className="relative aspect-[16/9] flex-1"
             style={{
@@ -107,7 +107,7 @@ export function Stage({
               );
             })}
           </div>
-          <SideLabel>Kommandantenseite</SideLabel>
+          <SideLabel>Kommandantenseite · KS</SideLabel>
         </div>
         <div className="bg-beige-200 py-1.5 text-center text-[11px] font-bold tracking-[0.2em] text-garde-800 uppercase">Hinten · Elferrat</div>
       </div>

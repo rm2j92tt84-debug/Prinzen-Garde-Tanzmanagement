@@ -6,19 +6,19 @@ type Item = { href: string; title: string; text: string; icon: string; primary?:
 
 const ALL: Item[] = [
   { href: "/einstellungen/profil", title: "Meine Daten", text: "Was du tanzt, Benachrichtigungen, Passwort", icon: "👤" },
-  { href: "/einstellungen/statistik", title: "Tanzstatistik", text: "Wer wie oft welchen Tanz getanzt hat", icon: "📊" },
-  { href: "/einstellungen/datenschutz", title: "Datenschutz", text: "Hinweise, eigene Daten herunterladen, Einwilligung, Konto löschen", icon: "🔒" },
 ];
 
 const ADMIN: Item[] = [
   { href: "/einstellungen/anwesenheit", title: "Anwesenheit eintragen", text: "Liste einfügen → Einteilung wird erstellt und an alle verschickt", icon: "✅", primary: true },
   { href: "/einstellungen/taenzer", title: "Tänzer verwalten", text: "Tänzer anlegen und festlegen, was sie tanzen dürfen", icon: "💃" },
   { href: "/einstellungen/tage", title: "Aufzugstage", text: "Tage anlegen und festlegen, wie viele pro Tanz tanzen", icon: "📅" },
+  { href: "/einstellungen/statistik", title: "Tanzstatistik", text: "Wer wie oft welchen Tanz getanzt hat", icon: "📊" },
   { href: "/einstellungen/regeln", title: "Regeln & Admins", text: "Auslosungsregeln, Admin-Konten, Änderungsprotokoll", icon: "⚙️" },
 ];
 
 const VORSTAND: Item[] = [
   { href: "/einstellungen/taenzer", title: "Tänzerübersicht", text: "Alle Tänzer, Korps und Tanzberechtigungen (nur ansehen)", icon: "💃" },
+  { href: "/einstellungen/statistik", title: "Tanzstatistik", text: "Wer wie oft welchen Tanz getanzt hat", icon: "📊" },
 ];
 
 function Tile({ i }: { i: Item }) {

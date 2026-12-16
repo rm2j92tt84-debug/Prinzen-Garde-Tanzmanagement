@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Crest } from "./ui";
 
-/** Rahmen für öffentliche Rechtstexte (Datenschutz, Impressum). */
+/** Rahmen für öffentliche Rechtstexte (Datenschutz). */
 export function LegalShell({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="min-h-dvh">
@@ -28,7 +28,7 @@ export function LegalShell({ title, children }: { title: string; children: React
 export function LegalLinks({ className = "" }: { className?: string }) {
   return (
     <p className={`text-center text-xs ${className}`}>
-      <Link href="/datenschutz" className="hover:underline">Datenschutz</Link> · <Link href="/impressum" className="hover:underline">Impressum</Link>
+      <Link href="/datenschutz" className="hover:underline">Datenschutz</Link>
     </p>
   );
 }

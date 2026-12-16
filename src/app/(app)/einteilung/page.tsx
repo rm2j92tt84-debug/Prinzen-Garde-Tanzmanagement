@@ -86,6 +86,30 @@ export default async function AssignmentPage({
     return d ? effectiveGroup(d.korps, d.dancesAs) : null;
   };
 
+  /* ---------- Admin: dieselbe Person mehrfach in einem Tanz? ---------- */
+  // Auch zwei Einträge mit gleichem Namen zählen (z. B. jemand wurde versehentlich doppelt als Tänzer angelegt).
+  const nameKey = (id: string) => {
+    const d = person.get(id);
+    return d ? `${d.firstName} ${d.lastName}`.toLocaleLowerCase("de").replace(/\s+/g, " ").trim() : id;
+  };
+  const duplicates = isAdmin
+    ? dances.flatMap((d) => {
+        const byName = new Map<string, typeof allDances>();
+        for (const a of allDances.filter((x) => x.danceId === d.id)) byName.set(nameKey(a.dancerId), [...(byName.get(nameKey(a.dancerId)) ?? []), a]);
+        return [...byName.values()]
+          .filter((list) => list.length > 1)
+          .map((list) => {
+            const p = person.get(list[0].dancerId);
+            return {
+              dance: d,
+              name: p ? `${p.firstName} ${p.lastName}` : "Unbekannt",
+              positions: list.map((a) => positionOf(d.key, a.position)?.label ?? "ohne Position"),
+            };
+          });
+      })
+    : [];
+  const dupText = duplicates.map((x) => `${shortName(x.dance.name)}: ${x.name} (${x.positions.join(", ")})`).join("; ");
+
   const filledKeys = new Set((all ?? []).filter((m) => m.position).map((m) => m.position!));
   const variant = formation ? activeVariant(formation, filledKeys) : undefined;
   const { special, positionRules } = await getSettings();
@@ -147,7 +171,10 @@ export default async function AssignmentPage({
               {selected.label} {special.tiefschritt && selected.tiefschritt && <span className="text-sm font-normal">· Tiefschritte</span>}
               {needLead && <span className="text-sm font-normal"> · Führung (Tanzerfahrene)</span>}
             </h2>
-            <p className="text-xs text-muted">Erlaubt: {allowed.map((g) => GROUPS[g]).join(", ") || "niemand (siehe Regeln)"}</p>
+            <p className="text-xs text-muted">
+              Erlaubt: {allowed.map((g) => GROUPS[g]).join(", ") || "niemand (siehe Regeln)"}
+              {selected.prefer && ` · bevorzugt: ${selected.prefer.map((g) => GROUPS[g]).join(", ")}`}
+            </p>
           </div>
           <Link href={self} scroll={false} className="text-sm text-muted hover:text-garde-700">Schließen ✕</Link>
         </div>
@@ -188,6 +215,19 @@ export default async function AssignmentPage({
     <>
       <PushHint />
       <Flash sp={sp} />
+      {duplicates.length > 0 && (
+        <div role="alert" className="mb-4 rounded-lg border-2 border-red-400 bg-red-50 px-4 py-3 text-sm text-red-900">
+          <div className="font-bold">⚠ Doppelt eingetragen – bitte vor dem Senden prüfen</div>
+          <ul className="mt-1 list-disc pl-5">
+            {duplicates.map((x) => (
+              <li key={`${x.dance.id}|${x.name}`}>
+                <Link href={`/einteilung?tag=${day.id}&tanz=${x.dance.key}${editQ}`} className="font-semibold underline">{x.dance.name}</Link>: {x.name} steht{" "}
+                {x.positions.length}× drin ({x.positions.join(", ")})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {isAdmin && !edit && pending > 0 && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
           <span>Für diesen Tag gibt es {pending} ungespeicherte Änderung{pending > 1 ? "en" : ""} – die Tänzer sehen noch die alte Einteilung.</span>
@@ -354,6 +394,7 @@ export default async function AssignmentPage({
                   <span className={cn("inline-block h-3 w-3 rounded-sm", groupDot[g])} /> {GROUPS[g]}
                 </span>
               ))}
+              <span>RS = Reiterseite · KS = Kommandantenseite</span>
               <span>⤓ Tiefschritte</span>
               <span>★ Führung (Tanzerfahrene)</span>
               {isAdmin && <span>✎ manuell gesetzt</span>}
@@ -384,7 +425,13 @@ export default async function AssignmentPage({
               </form>
               <form action={saveEdits.bind(null, day.id)}>
                 <input type="hidden" name="returnTo" value={self} />
-                <ConfirmButton size="sm" disabled={!pending && !!published}>Speichern &amp; benachrichtigen</ConfirmButton>
+                <ConfirmButton
+                  size="sm"
+                  disabled={!pending && !!published}
+                  confirm={duplicates.length ? `Achtung, doppelt eingetragen: ${dupText}. Trotzdem speichern und an alle senden?` : undefined}
+                >
+                  Speichern &amp; benachrichtigen
+                </ConfirmButton>
               </form>
             </div>
           </div>

@@ -4,12 +4,12 @@ import { revalidatePath } from "next/cache";
 import type { Snapshot } from "@/lib/published";
 import { z } from "zod";
 import { db, key } from "@/db";
-import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, resetAccount, destroySession, sha256, ROLE_LABEL } from "@/lib/auth";
+import { requireAdmin, requireUser, hashPassword, verifyPassword, newToken, resetAccount, sha256, ROLE_LABEL } from "@/lib/auth";
 import { deleteUserCascade, newUser } from "@/lib/users";
 import { LEGAL_FIELDS, type Legal } from "@/lib/legal";
 import { audit } from "@/lib/audit";
 import { sendPushToUsers } from "@/lib/push";
-import { deleteDancerCascade, deleteDayCascade, ensureDayParade, formatDate, getDances, latestPublication, loadDay, markChanged, notifyDancers, publishDay, publishedDancerIds, runAllocation } from "@/lib/days";
+import { createDays, datesFromText, deleteDancerCascade, deleteDayCascade, ensureDayParade, formatDate, seasonFor, getDances, latestPublication, loadDay, markChanged, notifyDancers, publishDay, publishedDancerIds, runAllocation } from "@/lib/days";
 import { getSettings, setSetting } from "@/lib/settings";
 import { GROUPS, GROUP_KEYS, KORPS, FORMATIONS, activeVariant, effectiveGroup, positionOf, type Group, type PositionRules } from "@/lib/formations";
 import { needsErfahren } from "@/lib/allocation/engine";
@@ -201,14 +201,6 @@ export async function confirmAttendanceAndAssign(dayId: string, f: FormData) {
 /* Aufzugstage                                                         */
 /* ================================================================== */
 
-async function seasonFor(date: string) {
-  const s = (await db.find("seasons", {})).find((x) => x.startsOn <= date && x.endsOn >= date);
-  if (s) return s;
-  const d = new Date(`${date}T12:00:00`);
-  const y = d.getMonth() >= 10 ? d.getFullYear() : d.getFullYear() - 1;
-  return db.insert("seasons", { name: `Session ${y}/${String(y + 1).slice(2)}`, startsOn: `${y}-11-01`, endsOn: `${y + 1}-10-31`, isActive: false });
-}
-
 export async function createDay(f: FormData) {
   const user = await requireAdmin();
   const date = str(f, "date");
@@ -218,6 +210,22 @@ export async function createDay(f: FormData) {
   await ensureDayParade(day.id);
   await audit(user.id, "angelegt", "parade_day", day.id, { date });
   back("/einstellungen/tage", `Aufzugstag ${date.split("-").reverse().join(".")} angelegt.`);
+}
+
+/** Mehrere Aufzugstage auf einmal: alle Daten (TT.MM.JJJJ) aus eingefügtem Text, z. B. aus dem Aufzugsplan. */
+export async function createDaysFromText(f: FormData) {
+  const user = await requireAdmin();
+  // Vergangene Daten (z. B. „Stand: 19.11.2026“ im Plan) werden ignoriert.
+  const today = new Date().toISOString().slice(0, 10);
+  const all = datesFromText(str(f, "text"));
+  const dates = all.filter((d) => d >= today);
+  if (!dates.length) back("/einstellungen/tage", all.length ? "Alle gefundenen Daten liegen in der Vergangenheit." : "Im Text wurde kein Datum (TT.MM.JJJJ) gefunden.", "error");
+  const r = await createDays(dates, user.id);
+  const past = all.length - dates.length;
+  back(
+    "/einstellungen/tage",
+    `${r.created} Aufzugstag${r.created === 1 ? "" : "e"} angelegt${r.skipped ? `, ${r.skipped} gab es schon` : ""}${past ? `, ${past} vergangene${past === 1 ? "s Datum" : " Daten"} ignoriert` : ""}.`,
+  );
 }
 
 export async function updateDay(dayId: string, f: FormData) {
@@ -541,31 +549,7 @@ export async function sendTestPush() {
 /* Datenschutz                                                         */
 /* ================================================================== */
 
-/** Einwilligung widerrufen: Push-Abos weg, abmelden; beim nächsten Anmelden wird erneut gefragt. */
-export async function withdrawConsent() {
-  const u = await requireUser();
-  await db.deleteWhere("pushSubscriptions", { userId: u.id });
-  await db.update("users", u.id, { privacyVersion: 0, privacyAcceptedAt: null });
-  await audit(u.id, "datenschutz_widerrufen", "user", u.id);
-  await destroySession();
-  redirect("/login?widerrufen=1");
-}
-
-/** Eigenes Konto löschen (Anmeldung, Push-Abos, Sitzungen). Die Vereinsdaten zum Tänzer pflegt weiterhin der Admin. */
-export async function deleteMyAccount(f: FormData) {
-  const u = await requireUser();
-  if (str(f, "confirm").toUpperCase() !== "LÖSCHEN") back("/einstellungen/datenschutz", "Bitte zur Bestätigung LÖSCHEN eintippen.", "error");
-  if (u.role === "admin") {
-    const admins = await db.find("users", { role: "admin" });
-    if (admins.length <= 1) back("/einstellungen/datenschutz", "Du bist der einzige Admin. Lege zuerst einen weiteren Admin an.", "error");
-  }
-  await audit(u.id, "konto_selbst_geloescht", "user", u.id);
-  await destroySession();
-  await deleteUserCascade(u.id);
-  redirect("/login?geloescht=1");
-}
-
-/** Vereinsangaben für Impressum und Datenschutzhinweise speichern. */
+/** Vereinsangaben für die Datenschutzhinweise speichern. */
 export async function saveLegal(f: FormData) {
   const user = await requireAdmin();
   const legal = Object.fromEntries(LEGAL_FIELDS.map((x) => [x.key, str(f, x.key).slice(0, 300)])) as Legal;

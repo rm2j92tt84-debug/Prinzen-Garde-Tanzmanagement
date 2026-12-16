@@ -17,9 +17,9 @@ export function PrivacySummary() {
         Gespeichert werden: Name, Korps, Handynummer, Tanzberechtigungen und -fähigkeiten, Anwesenheit, Einteilungen sowie – wenn du sie aktivierst –
         die technische Adresse für Push-Nachrichten.
       </li>
-      <li>Andere Mitglieder sehen nur deinen Namen in Aufstellungen und Statistik. Deine Handynummer sehen nur Admins.</li>
+      <li>Andere Mitglieder sehen nur deinen Namen in den Aufstellungen; die Tanzstatistik sehen nur Admins und Vorstand. Deine Handynummer sehen nur Admins.</li>
       <li>Server und Datenbank stehen in Frankfurt (EU). Keine Werbung, kein Tracking, keine Weitergabe an Dritte.</li>
-      <li>Du kannst deine Daten jederzeit herunterladen, berichtigen lassen, dein Konto löschen und deine Einwilligung widerrufen.</li>
+      <li>Du kannst jederzeit Auskunft, Berichtigung oder Löschung verlangen und deine Einwilligung widerrufen – eine kurze Nachricht an einen Admin genügt.</li>
     </ul>
   );
 }
@@ -75,7 +75,7 @@ export function PrivacyText({ legal }: { legal: Legal }) {
       <ul>
         <li><b>Admins</b> des Vereins: alle Daten, zur Verwaltung der Einteilung.</li>
         <li><b>Vorstand/Korpsstab:</b> Einteilungen, Tänzerübersicht und Statistik – ohne Handynummern, ohne Änderungsrechte.</li>
-        <li><b>Tänzer:</b> Namen in den veröffentlichten Aufstellungen und in der Tanzstatistik.</li>
+        <li><b>Tänzer:</b> Namen in den veröffentlichten Aufstellungen.</li>
         <li>
           <b>Auftragsverarbeiter:</b> Google Ireland Limited (Google Firebase: App Hosting und Cloud Firestore). Die Datenbank steht in
           <b> Frankfurt am Main</b>, der App-Server in den <b>Niederlanden</b> (beides EU). Grundlage sind die Datenverarbeitungsbedingungen von
@@ -101,8 +101,8 @@ export function PrivacyText({ legal }: { legal: Legal }) {
       <H>7. Deine Rechte</H>
       <p>
         Du hast das Recht auf Auskunft (Art. 15), Berichtigung (Art. 16), Löschung (Art. 17), Einschränkung der Verarbeitung (Art. 18), Datenübertragbarkeit (Art. 20)
-        und Widerspruch (Art. 21 DSGVO) sowie auf Widerruf deiner Einwilligung. Unter <b>Einstellungen → Datenschutz</b> kannst du deine Daten herunterladen, deine
-        Einwilligung widerrufen und dein Konto löschen. Für alles andere wende dich an {legal.email.trim() ? legal.email : "den Verein"}.
+        und Widerspruch (Art. 21 DSGVO) sowie auf Widerruf deiner Einwilligung. Wende dich dafür an einen Admin der App oder an{" "}
+        {legal.email.trim() ? legal.email : "den Verein"}; wir löschen dein Konto bzw. geben dir Auskunft über deine gespeicherten Daten.
       </p>
       <p>
         Du kannst dich außerdem bei einer Datenschutz-Aufsichtsbehörde beschweren, z. B. bei der Landesbeauftragten für Datenschutz und Informationsfreiheit
@@ -115,33 +115,6 @@ export function PrivacyText({ legal }: { legal: Legal }) {
         Die App ist für Suchmaschinen gesperrt.
       </p>
       <p className="text-xs text-muted">Stand: {PRIVACY_DATE}</p>
-    </div>
-  );
-}
-
-/** Impressum nach § 5 DDG. */
-export function ImprintText({ legal }: { legal: Legal }) {
-  return (
-    <div className="space-y-2 text-sm leading-relaxed">
-      <p>
-        <b>{v(legal.verein)}</b>
-        <br />
-        {v(legal.strasse)}
-        <br />
-        {v(legal.ort)}
-      </p>
-      <p>Vertreten durch: {v(legal.vertreten)}</p>
-      {legal.register && <p>Registereintrag: {legal.register}</p>}
-      <p>
-        E-Mail: {v(legal.email)}
-        {legal.telefon && (
-          <>
-            <br />
-            Telefon: {legal.telefon}
-          </>
-        )}
-      </p>
-      <p className="text-xs text-muted">Interne Anwendung für Mitglieder der Prinzen-Garde Köln zur Organisation der Tanzeinteilung.</p>
     </div>
   );
 }

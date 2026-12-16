@@ -4,6 +4,7 @@
  * Bühnenansicht: oben = hinten (Elferrat), unten = vorne (Zuschauer),
  * links = Reiterseite, rechts = Kommandantenseite.
  * x und y sind Prozentwerte der Bühnenfläche (Mittelpunkt der Position).
+ * Positionsnamen beginnen mit der Seite: RS = Reiterseite, KS = Kommandantenseite.
  *
  * Jede Position gehört zu einer "Rolle" (z. B. "hintere Reihe"). Welche Korps
  * eine Rolle tanzen dürfen, steht in den Regeln (Standard unten, änderbar).
@@ -47,7 +48,13 @@ export type Position = {
   y: number;
   role: string;
   tiefschritt?: boolean;
+  /** Bevorzugte Tanzgruppen (weiche Regel): andere erlaubte Gruppen nur, wenn davon zu wenige da sind. */
+  prefer?: Group[];
 };
+
+export const SIDES = { RS: "Reiterseite", KS: "Kommandantenseite" } as const;
+/** Seitenkürzel aus der x-Position (Mitte = keine Seite). */
+const side = (x: number) => (x > 50 ? "KS" : x < 50 ? "RS" : "");
 
 /** Eine erlaubte Besetzung: genau diese Positionen werden getanzt. */
 export type Variant = {
@@ -85,7 +92,7 @@ const regimentstochter: Formation = {
   ],
   positions: regXs.map((x, i) => ({
     key: `p${i + 1}`,
-    label: `${i % 2 === 0 ? "FK" : "RK"} ${Math.floor(i / 2) + 1}`,
+    label: `${side(x)} ${i % 2 === 0 ? "FK" : "RK"} ${Math.floor(i / 2) + 1}`,
     x,
     y: 50,
     role: i % 2 === 0 ? "fk" : "rk",
@@ -96,15 +103,23 @@ const regimentstochter: Formation = {
 /* ---------------- Korpstanz ---------------- */
 const korpstanz: Formation = {
   danceKey: "korps",
-  description: "Hinten 4 eng zusammen (Fußkorps), vorne je ein Paar außen – nur in voller Stärke (8)",
+  description: "Hinten 4 eng zusammen (Fußkorps), vorne je ein Paar außen – RS vorne möglichst Reiterkorps, KS vorne möglichst Dreispitz/Suite – nur in voller Stärke (8)",
   boxWidth: 10.5,
   roles: [
     { key: "hinten", label: "Hintere Reihe (eng zusammen)", defaults: ["fk_goldhelm"] },
     { key: "vorne", label: "Vordere Paare (außen)", defaults: ["suite", "reiterkorps", "fk_dreispitz"] },
   ],
   positions: [
-    ...[67, 56, 44, 33].map((x, i) => ({ key: `h${i + 1}`, label: `Hinten ${i + 1}`, x, y: 70, role: "hinten" })),
-    ...[94, 83, 17, 6].map((x, i) => ({ key: `v${i + 1}`, label: `Vorne ${i + 1}`, x, y: 30, role: "vorne" })),
+    ...[67, 56, 44, 33].map((x, i) => ({ key: `h${i + 1}`, label: `${side(x)} hinten ${i + 1}`, x, y: 70, role: "hinten" })),
+    // Vorne: Reiterseite bevorzugt Reiterkorps, Kommandantenseite bevorzugt Dreispitz und Corps à la Suite.
+    ...[94, 83, 17, 6].map((x, i) => ({
+      key: `v${i + 1}`,
+      label: `${side(x)} vorne ${i + 1}`,
+      x,
+      y: 30,
+      role: "vorne",
+      prefer: (x > 50 ? ["fk_dreispitz", "suite"] : ["reiterkorps"]) as Group[],
+    })),
   ],
   variants: [variant(["h1", "h2", "h3", "h4", "v1", "v2", "v3", "v4"])],
 };
@@ -128,7 +143,7 @@ const fusskorps: Formation = {
   positions: fkRowsY.flatMap((y, r) =>
     fkCols.map((c) => ({
       key: fkKey(r, c),
-      label: `${r + 1}. Reihe ${c.outer ? "außen" : "innen"}`,
+      label: `${c.side}S ${r + 1}. Reihe ${c.outer ? "außen" : "innen"}`,
       x: c.x,
       y,
       role: "fk",
@@ -155,9 +170,9 @@ const gardetanz: Formation = {
     { key: "seite", label: "Seiten (je bis 4)", defaults: ["fk_goldhelm"] },
   ],
   positions: [
-    ...querXs.map((x, i) => ({ key: `q${i + 1}`, label: `Quer ${i + 1}`, x, y: 92, role: "quer" })),
-    ...sideYs.map((y, r) => ({ key: `k${r + 1}`, label: `Seite ${r + 1}`, x: 94.5, y, role: "seite" })),
-    ...sideYs.map((y, r) => ({ key: `s${r + 1}`, label: `Seite ${r + 5}`, x: 5.5, y, role: "seite" })),
+    ...querXs.map((x, i) => ({ key: `q${i + 1}`, label: `${side(x)} quer ${i + 1}`, x, y: 92, role: "quer" })),
+    ...sideYs.map((y, r) => ({ key: `k${r + 1}`, label: `KS Seite ${r + 1}`, x: 94.5, y, role: "seite" })),
+    ...sideYs.map((y, r) => ({ key: `s${r + 1}`, label: `RS Seite ${r + 5}`, x: 5.5, y, role: "seite" })),
   ],
   variants: [8, 6, 4, 2].map((n) => {
     const right = Array.from({ length: Math.ceil(n / 2) }, (_, i) => `k${i + 1}`);
@@ -170,9 +185,9 @@ const gardetanz: Formation = {
 // Drei Blöcke à 2 × 2, nur ganze Blöcke: 12 (alle), 8 (ohne Mitte) oder 4 (nur Mitte).
 // Die vordere Reihe jedes Blocks tanzen Tanzerfahrene.
 const exBlocks = [
-  { name: "A", xs: [90, 77] }, // Kommandantenseite
-  { name: "B", xs: [56.5, 43.5] }, // Mitte
-  { name: "C", xs: [23, 10] }, // Reiterseite
+  { name: "A", side: "KS", xs: [90, 77] }, // Kommandantenseite
+  { name: "B", side: "Mitte", xs: [56.5, 43.5] },
+  { name: "C", side: "RS", xs: [23, 10] }, // Reiterseite
 ];
 const exKeys = (b: string) => [1, 2, 3, 4].map((n) => `${b.toLowerCase()}${n}`);
 const exFront = (blocks: string[]) => blocks.flatMap((b) => [`${b.toLowerCase()}1`, `${b.toLowerCase()}2`]);
@@ -183,7 +198,7 @@ const exerzieren: Formation = {
   roles: [{ key: "fk", label: "Alle Positionen", defaults: ["fk_goldhelm"] }],
   positions: exBlocks.flatMap((b) =>
     [36, 62].flatMap((y, r) =>
-      b.xs.map((x, c) => ({ key: `${b.name.toLowerCase()}${r * 2 + c + 1}`, label: `Block ${b.name} ${r * 2 + c + 1}`, x, y, role: "fk" })),
+      b.xs.map((x, c) => ({ key: `${b.name.toLowerCase()}${r * 2 + c + 1}`, label: `${b.side} Block ${b.name}${r * 2 + c + 1}`, x, y, role: "fk" })),
     ),
   ),
   variants: [
