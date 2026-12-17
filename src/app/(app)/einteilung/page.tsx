@@ -359,7 +359,7 @@ export default async function AssignmentPage({
                 <ConfirmButton
                   size="sm"
                   variant="secondary"
-                  confirm={o.value !== "auto" && variant && Number(o.value) < variant.size ? `${dance.name} auf ${o.label} verkleinern? Die hinteren bzw. äußeren Plätze werden geleert.` : undefined}
+                  confirm={o.value !== "auto" && variant && Number(o.value) < variant.size ? `${dance.name} auf ${o.label} verkleinern? Überzählige Plätze werden geleert.` : undefined}
                 >
                   {o.label}
                 </ConfirmButton>

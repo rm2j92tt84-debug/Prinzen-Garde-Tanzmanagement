@@ -210,6 +210,11 @@ const exerzieren: Formation = {
     variant([...exKeys("A"), ...exKeys("C")], exFront(["A", "C"])),
     variant(exKeys("B"), exFront(["B"])),
   ],
+  manualSizes: [
+    { size: 12, label: "3 Blöcke" },
+    { size: 8, label: "2 Blöcke" },
+    { size: 4, label: "1 Block" },
+  ],
 };
 
 /** Welche Besetzung liegt vor? Die kleinste Variante, die alle besetzten Positionen enthält. */

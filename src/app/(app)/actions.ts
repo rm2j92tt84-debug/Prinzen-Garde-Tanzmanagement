@@ -135,10 +135,13 @@ export async function setDanceSize(dayId: string, danceId: number, f: FormData) 
   const b = db.batch();
   b.update("paradeDays", dayId, { sizes: Object.keys(sizes).length ? sizes : null });
   if (target && current && target.size <= current.size) {
-    // Verkleinern: nur die Plätze außerhalb der neuen Besetzung leeren
+    // Verkleinern: Plätze außerhalb der neuen Besetzung leeren. Liegt die neue Besetzung woanders
+    // (Exerzieren: 2 Blöcke außen → 1 Block in der Mitte), werden die neuen Plätze danach aufgefüllt.
     mine.filter((a) => !a.position || !target.positions.includes(a.position)).forEach((a) => b.delete("assignments", a.id));
     markChanged(loaded.day, b);
     await b.commit();
+    const filled = new Set(mine.map((a) => a.position));
+    if (!target.positions.every((p) => filled.has(p))) await runAllocation(dayId, user.id, { keep: true });
   } else {
     await b.commit();
     await runAllocation(dayId, user.id, { keep: true });
