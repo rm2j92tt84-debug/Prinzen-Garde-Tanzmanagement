@@ -101,10 +101,54 @@ export async function discardEdits(dayId: string, f: FormData) {
     .flatMap((p) => p.assignments)
     .filter((a) => a.position)
     .forEach((a) => b.insert("assignments", { paradeId: parade.id, danceId: a.danceId, dancerId: a.dancerId, position: a.position!, locked: false, source: "auto" }));
-  b.update("paradeDays", dayId, { status: "published" });
+  b.update("paradeDays", dayId, { status: "published", sizes: snap.sizes ?? null });
   await b.commit();
   await audit(user.id, "aenderungen_verworfen", "parade_day", dayId);
   back(path, "Änderungen verworfen – es gilt wieder die veröffentlichte Einteilung.");
+}
+
+/**
+ * Besetzung eines Tanzes von Hand wählen (Fußkorpstanz 2×8/2×6/2×4, Regimentstochter 8/6/4) oder zurück auf automatisch.
+ * Kleiner: die überzähligen Plätze werden geleert, sonst bleibt alles. Größer/automatisch: Lücken werden aufgefüllt,
+ * die übrige Einteilung bleibt möglichst unverändert. Wie jede Bearbeitung erst mit „Speichern & benachrichtigen“ sichtbar.
+ */
+export async function setDanceSize(dayId: string, danceId: number, f: FormData) {
+  const user = await requireAdmin();
+  const path = safeReturn(f, "/einteilung");
+  const loaded = await loadDay(dayId);
+  if (!loaded) back(path, "Aufzugstag nicht gefunden.", "error");
+  const dance = (await getDances()).find((d) => d.id === danceId);
+  const formation = dance && FORMATIONS[dance.key];
+  if (!dance || !formation?.manualSizes) back(path, "Für diesen Tanz gibt es keine Auswahl.", "error");
+  const raw = str(f, "size");
+  const choice = formation.manualSizes.find((m) => String(m.size) === raw);
+  if (raw !== "auto" && !choice) back(path, "Ungültige Besetzung.", "error");
+
+  const sizes = { ...(loaded.day.sizes ?? {}) };
+  if (choice) sizes[String(danceId)] = choice.size;
+  else delete sizes[String(danceId)];
+  const parade = loaded.parades[0];
+  const mine = parade.assignments.filter((a) => a.danceId === danceId);
+  const target = choice ? formation.variants.find((v) => v.size <= choice.size) : undefined;
+  const current = activeVariant(formation, new Set(mine.map((a) => a.position).filter((p): p is string => !!p)));
+
+  const b = db.batch();
+  b.update("paradeDays", dayId, { sizes: Object.keys(sizes).length ? sizes : null });
+  if (target && current && target.size <= current.size) {
+    // Verkleinern: nur die Plätze außerhalb der neuen Besetzung leeren
+    mine.filter((a) => !a.position || !target.positions.includes(a.position)).forEach((a) => b.delete("assignments", a.id));
+    markChanged(loaded.day, b);
+    await b.commit();
+  } else {
+    await b.commit();
+    await runAllocation(dayId, user.id, { keep: true });
+  }
+  await audit(user.id, "besetzung_gewaehlt", "parade_day", dayId, { danceId, size: choice?.size ?? "auto" });
+
+  const after = (await loadDay(dayId))!.parades[0].assignments.filter((a) => a.danceId === danceId).length;
+  const label = choice ? choice.label : "automatisch";
+  const note = choice && after < choice.size ? ` Für ${choice.label} sind nicht genug passende Tänzer da – es tanzen ${after}.` : "";
+  back(path, `${dance.name}: Besetzung ${label} – noch nicht gespeichert.${note}`, note ? "warn" : "success");
 }
 
 /** Person auf eine Position setzen. War sie schon in diesem Tanz, wechselt sie die Position. */

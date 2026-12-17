@@ -57,6 +57,8 @@ export type ParadeDay = {
   attendanceConfirmedAt: Date | null;
   publishedAt: Date | null;
   isDemo: boolean;
+  /** Von Hand gewählte Höchstbesetzung je Tanz-ID (z. B. {"3": 12}); fehlt = automatisch. */
+  sizes?: Record<string, number> | null;
 };
 
 /** Je Aufzugstag genau ein (unsichtbarer) Aufzug – seine ID ist die ID des Tages. */

@@ -2,6 +2,8 @@
 export type Snapshot = {
   date: string;
   title: string | null;
+  /** Von Hand gewählte Besetzungen zum Zeitpunkt der Veröffentlichung. */
+  sizes?: Record<string, number> | null;
   parades: {
     id: string;
     name: string;

@@ -141,6 +141,7 @@ export async function runAllocation(dayId: string, userId: string, opts: { keep?
     previous: opts.keep ? parade.assignments.filter((a) => a.position).map((a) => ({ danceId: a.danceId, dancerId: a.dancerId, position: a.position! })) : [],
     conflicts: conflicts.map((c) => [c.danceA, c.danceB] as [number, number]),
     defaultMaxPerDay: settings.maxDancesPerDay,
+    maxSizes: Object.fromEntries(Object.entries(loaded.day.sizes ?? {}).map(([k, v]) => [Number(k), v])),
   });
 
   const b = db.batch();
@@ -245,6 +246,7 @@ function buildSnapshot(loaded: LoadedDay): Snapshot {
   return {
     date: loaded.day.date,
     title: loaded.day.title,
+    sizes: loaded.day.sizes ?? null,
     parades: loaded.parades.map((p) => ({
       id: p.id,
       name: p.name,

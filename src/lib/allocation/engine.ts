@@ -65,6 +65,8 @@ export interface AllocInput {
   conflicts?: [DanceId, DanceId][];
   /** Höchstzahl Tänze pro Person und Tag; leer = keine Begrenzung. */
   defaultMaxPerDay?: number | null;
+  /** Von Hand gewählte Höchstbesetzung je Tanz (z. B. Fußkorpstanz nur 2×6). Kleiner wird es nur, wenn Leute fehlen. */
+  maxSizes?: Record<DanceId, number>;
   seed?: number;
 }
 
@@ -122,7 +124,8 @@ export function allocateDay(input: AllocInput): AllocResult {
   const special: Special = { ...DEFAULT_SPECIAL, ...input.special };
   const dances = input.dances.filter((d) => FORMATIONS[d.key]);
   // Index der aktuellen Besetzung je Tanz; = Anzahl Varianten → Tanz fällt aus.
-  const level = new Map(dances.map((d) => [d.id, 0]));
+  const level = new Map(dances.map((d) => [d.id, startLevel(d, input.maxSizes)]));
+  const minLevel = new Map(level);
   const dropped = new Map<DanceId, string[]>();
 
   for (let round = 0; round < 60; round++) {
@@ -137,7 +140,7 @@ export function allocateDay(input: AllocInput): AllocResult {
       const open = v.positions.filter((p) => !filled.has(p));
       if (open.length && (!worst || open.length > worst.open.length)) worst = { id: d.id, open };
     }
-    if (!worst) return finish(climb(input, seed, special, dances, level, res), dances, level, dropped);
+    if (!worst) return finish(climb(input, seed, special, dances, level, minLevel, res), dances, level, dropped);
     const f = FORMATIONS[dances.find((d) => d.id === worst!.id)!.key];
     const next = level.get(worst.id)! + 1;
     if (next >= f.variants.length) dropped.set(worst.id, worst.open.map((k) => f.positions.find((p) => p.key === k)!.label));
@@ -145,6 +148,14 @@ export function allocateDay(input: AllocInput): AllocResult {
   }
   // Sicherheitsnetz – sollte nie erreicht werden.
   return finish(runOnce(input, seed, special, level), dances, level, dropped);
+}
+
+/** Stufe der größten erlaubten Besetzung, die die Höchstbesetzung nicht überschreitet. */
+function startLevel(d: { id: DanceId; key: string }, maxSizes?: Record<DanceId, number>) {
+  const max = maxSizes?.[d.id];
+  if (!max) return 0;
+  const i = FORMATIONS[d.key].variants.findIndex((v) => v.size <= max);
+  return i < 0 ? FORMATIONS[d.key].variants.length : i;
 }
 
 /** Ist jeder Tanz in seiner aktuellen Besetzung voll? */
@@ -167,13 +178,14 @@ function climb(
   special: Special,
   dances: { id: DanceId; key: string }[],
   level: Map<DanceId, number>,
+  minLevel: Map<DanceId, number>,
   best: Omit<AllocResult, "shortages" | "sizes">,
 ) {
   for (let improved = true, guard = 0; improved && guard < 20; guard++) {
     improved = false;
     for (const d of dances) {
       const cur = level.get(d.id)!;
-      if (cur === 0) continue;
+      if (cur <= (minLevel.get(d.id) ?? 0)) continue;
       const trial = new Map(level).set(d.id, cur - 1);
       for (let k = 0; k < 3; k++) {
         const res = runOnce(input, seed + k * 7919, special, trial);

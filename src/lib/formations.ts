@@ -73,6 +73,8 @@ export type Formation = {
   positions: Position[];
   /** Erlaubte Besetzungen, größte zuerst. Reicht es für keine, fällt der Tanz aus. */
   variants: Variant[];
+  /** Besetzungen, die ein Admin beim Bearbeiten direkt wählen kann (mit Anzeigename). */
+  manualSizes?: { size: number; label: string }[];
 };
 
 const variant = (positions: string[], erfahren?: string[]): Variant => ({ size: positions.length, positions, erfahren });
@@ -98,6 +100,7 @@ const regimentstochter: Formation = {
     role: i % 2 === 0 ? "fk" : "rk",
   })),
   variants: [8, 6, 4, 2].map((n) => variant(regCenterOut.slice(0, n))),
+  manualSizes: [8, 6, 4].map((n) => ({ size: n, label: `${n} Tänzer` })),
 };
 
 /* ---------------- Korpstanz ---------------- */
@@ -151,6 +154,7 @@ const fusskorps: Formation = {
     })),
   ),
   variants: [4, 3, 2].map((rows) => variant(fkRows(rows))),
+  manualSizes: [16, 12, 8].map((n) => ({ size: n, label: `2×${n / 2}` })),
 };
 
 /* ---------------- Gardetanz ---------------- */

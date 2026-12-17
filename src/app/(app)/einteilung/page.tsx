@@ -7,12 +7,12 @@ import { Flash } from "@/components/flash";
 import { DaySwitcher } from "@/components/day-switcher";
 import { PushHint } from "@/components/push";
 import { ConfirmButton } from "@/components/confirm-button";
-import { Card, EmptyState, LinkButton, inputClass, cn } from "@/components/ui";
+import { Card, EmptyState, LinkButton, buttonClass, inputClass, cn } from "@/components/ui";
 import { Stage, groupDot, type StageSeat } from "@/components/stage";
 import { FORMATIONS, GROUPS, KORPS, activeVariant, effectiveGroup, positionOf, type Group } from "@/lib/formations";
 import { explainSize, needsErfahren } from "@/lib/allocation/engine";
 import { getSettings } from "@/lib/settings";
-import { applyAbsences, clearPosition, discardEdits, dismissAbsence, reportAbsence, saveEdits, setPosition, withdrawAbsence } from "../actions";
+import { applyAbsences, clearPosition, setDanceSize, discardEdits, dismissAbsence, reportAbsence, saveEdits, setPosition, withdrawAbsence } from "../actions";
 
 const shortName = (n: string) => n.replace("Tanz der ", "");
 const short = (d: { firstName: string; lastName: string }) => `${d.firstName} ${d.lastName.charAt(0)}.`;
@@ -130,7 +130,8 @@ export default async function AssignmentPage({
 
   /* ---------- Admin: Warum ist der Tanz nicht größer? ---------- */
   let why: { nextSize: number; missing: string[] } | null = null;
-  if (isAdmin && formation && parade.present.length && (variant?.size ?? 0) < formation.variants[0].size) {
+  const manualSize = day.sizes?.[String(dance.id)];
+  if (isAdmin && !manualSize && formation && parade.present.length && (variant?.size ?? 0) < formation.variants[0].size) {
     const eligAll = await db.find("dancerDances", { dancerId: { in: parade.present } });
     const present = parade.present
       .map((id) => person.get(id))
@@ -345,6 +346,31 @@ export default async function AssignmentPage({
             )}
           </div>
         </div>
+        {edit && formation?.manualSizes && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-beige-200 bg-gold-300/15 px-5 py-3 text-sm">
+            <span className="font-semibold text-garde-800">Besetzung:</span>
+            {[...formation.manualSizes.map((m) => ({ value: String(m.size), label: m.label, on: manualSize === m.size })), { value: "auto", label: "Automatisch", on: !manualSize }].map((o) =>
+              o.on ? (
+                <span key={o.value} aria-current="true" className={buttonClass("primary", "sm")}>✓ {o.label}</span>
+              ) : (
+              <form key={o.value} action={setDanceSize.bind(null, day.id, dance.id)}>
+                <input type="hidden" name="returnTo" value={self} />
+                <input type="hidden" name="size" value={o.value} />
+                <ConfirmButton
+                  size="sm"
+                  variant="secondary"
+                  confirm={o.value !== "auto" && variant && Number(o.value) < variant.size ? `${dance.name} auf ${o.label} verkleinern? Die hinteren bzw. äußeren Plätze werden geleert.` : undefined}
+                >
+                  {o.label}
+                </ConfirmButton>
+              </form>
+              ),
+            )}
+            <span className="text-xs text-muted">
+              {manualSize ? `Von Hand gewählt – gilt auch bei späteren Nachmeldungen. Aktuell tanzen ${filled}.` : `Die App wählt die größte Besetzung, für die genug Tänzer da sind (aktuell ${filled}).`}
+            </span>
+          </div>
+        )}
         {!all ? (
           <EmptyState>Die Einteilung für diesen Tag folgt.</EmptyState>
         ) : (

@@ -242,4 +242,21 @@ describe("allocateDay mit Formationen", () => {
       expect([groupAt(res, ds, "v1"), groupAt(res, ds, "v2")].sort()).toEqual(["reiterkorps", "suite"]);
     });
   });
+
+  describe("von Hand gewählte Besetzung", () => {
+    const ds = [...people(24, "fk_goldhelm", pro), ...people(8, "reiterkorps"), ...people(2, "fk_dreispitz"), ...people(2, "suite")];
+    it("Fußkorpstanz 2×6 und Regimentstochter 4, obwohl mehr gingen", () => {
+      const inp = input(ds, { maxSizes: { 3: 12, 1: 4 } });
+      const res = allocateDay(inp);
+      assertHardRules(inp, res);
+      expect(of(res, "fusskorps")).toHaveLength(12);
+      expect(of(res, "regimentstochter")).toHaveLength(4);
+      expect(of(res, "exerzieren")).toHaveLength(12); // andere Tänze unverändert voll
+    });
+    it("Höchstbesetzung: fehlen Leute, wird trotzdem weiter verkleinert", () => {
+      const few = people(9, "fk_goldhelm", pro);
+      const res = allocateDay(input(few, { dances: only("fusskorps"), maxSizes: { 3: 16 } }));
+      expect(of(res, "fusskorps")).toHaveLength(8);
+    });
+  });
 });
